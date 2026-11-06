@@ -30,6 +30,7 @@ import {
     buildIndex, copiesOf, versionsOf, compareBooks, diffText,
     placeCopy, parsePriority, backupFileName,
     searchWords, searchEntries, highlightParts, snippetOf,
+    activeSources, activeBooks,
 } from "./lore-data.js";
 
 const TAG = "[STK Lore]";
@@ -1299,6 +1300,8 @@ function bookNames() {
 }
 
 const ARCHIVE = "__archive"; // the system folder id
+const ACTIVE = "__active"; // the pinned group of books active right now
+const SOURCE_LABELS = { chat: "чат", persona: "персона", character: "карточка" };
 
 function isArchived(name) {
     return !!settings().archive[name];
@@ -1307,6 +1310,37 @@ function isArchived(name) {
 /** Books that take part in duplicates, comparisons and copying: all but the archive. */
 function activeBookNames() {
     return bookNames().filter((n) => !isArchived(n));
+}
+
+/** What SillyTavern has active right now: the global selection, plus chat, persona and card books. */
+function activeNow() {
+    const ctx = getContext();
+    const members = ctx.groupId
+        ? (ctx.groups?.find((g) => g.id === ctx.groupId)?.members || []).map((a) => ctx.characters?.find((c) => c.avatar === a))
+        : [ctx.characters?.[ctx.characterId]];
+    const character = [];
+    for (const c of members.filter(Boolean)) {
+        if (c.data?.extensions?.world) character.push(c.data.extensions.world);
+        const file = String(c.avatar || "").replace(/\.[^.]+$/, "");
+        character.push(...(worldInfo.world_info?.charLore?.find((e) => e.name === file)?.extraBooks || []));
+    }
+    return {
+        global: worldInfo.selected_world_info || [],
+        chat: ctx.chatMetadata?.[worldInfo.METADATA_KEY] || null,
+        persona: ctx.powerUserSettings?.persona_description_lorebook || null,
+        character,
+    };
+}
+
+/** Turns a book on or off in SillyTavern's own global selection. */
+function setGlobalActive(book, on) {
+    const option = [...document.querySelectorAll("#world_info option")].find((o) => o.textContent === book);
+    if (!option) {
+        toastr.error(`SillyTavern не видит лорбук «${book}».`, "Лорбуки");
+        return;
+    }
+    option.selected = on;
+    $("#world_info").trigger("change"); // ST saves the selection and reports WORLDINFO_SETTINGS_UPDATED
 }
 
 function setArchived(book, on) {
@@ -1329,9 +1363,15 @@ function setArchived(book, on) {
 function bookRowHtml(name, showPath = false) {
     const s = settings();
     const path = showPath ? folderPath(s.folders, folderOf(s.folders, s.bookFolder, name)) : [];
+    const sources = activeSources(name, activeNow());
+    const on = sources.includes("global");
+    const from = sources.filter((src) => src !== "global").map((src) => SOURCE_LABELS[src]);
     return `
         <div class="stk-lore-bookrow" draggable="true" data-drag-book="${escAttr(name)}">
+            <button class="stk-lore-activate${on ? " on" : ""}" data-act="set-active" data-id="${escAttr(name)}" aria-pressed="${on}"
+                title="${on ? "Активен во всех чатах. Нажми, чтобы выключить" : "Сделать активным во всех чатах"}">${on ? "●" : "○"}</button>
             <button class="stk-lore-book${name === state.book ? " active" : ""}" data-book="${escAttr(name)}">${escHtml(name)}${
+                from.length ? `<small class="stk-lore-src" title="Подключён через ${escAttr(from.join(", "))}">${escHtml(from.join(", "))}</small>` : ""}${
                 path.length ? `<small class="stk-lore-path">${escHtml(path.join(" › "))}</small>` : ""}</button>
             <button class="stk-lore-more" data-menu="book" data-id="${escAttr(name)}" title="В папку, в архив…">⋯</button>
         </div>`;
@@ -1341,16 +1381,17 @@ function bookRowHtml(name, showPath = false) {
 function folderHtml(id, name, books, inner) {
     const s = settings();
     const archive = id === ARCHIVE;
+    const pinned = id === ACTIVE;
     const collapsed = archive ? !s.archiveOpen : !!s.foldersCollapsed[id];
     return `
         <div class="stk-lore-folder${archive ? " stk-lore-archive" : ""}">
-            <div class="stk-lore-folder-head" data-drop-folder="${escAttr(id)}">
+            <div class="stk-lore-folder-head"${pinned ? "" : ` data-drop-folder="${escAttr(id)}"`}>
                 <button class="stk-lore-folder-toggle" data-act="toggle-folder" data-id="${escAttr(id)}">
                     <span class="stk-lore-caret">${collapsed ? "▸" : "▾"}</span>
-                    <span class="stk-lore-folder-name">${archive ? "🗄" : id ? "📁" : "📄"} ${escHtml(name)}</span>
+                    <span class="stk-lore-folder-name">${pinned ? "🟢" : archive ? "🗄" : id ? "📁" : "📄"} ${escHtml(name)}</span>
                     <span class="stk-lore-count">${books}</span>
                 </button>
-                ${id && !archive ? `<button class="stk-lore-more" data-menu="folder" data-id="${escAttr(id)}" title="Папка">⋯</button>` : ""}
+                ${id && !archive && !pinned ? `<button class="stk-lore-more" data-menu="folder" data-id="${escAttr(id)}" title="Папка">⋯</button>` : ""}
             </div>
             ${collapsed ? "" : `<div class="stk-lore-folder-body">${inner}</div>`}
         </div>`;
@@ -1371,9 +1412,11 @@ function renderBooks() {
         return;
     }
     const archiveHtml = archived.length ? folderHtml(ARCHIVE, "Архив", archived.length, archived.map((n) => bookRowHtml(n)).join("")) : "";
+    const activeList = activeBooks(bookNames(), activeNow());
+    const activeHtml = activeList.length ? folderHtml(ACTIVE, "Активные сейчас", activeList.length, activeList.map((n) => bookRowHtml(n)).join("")) : "";
     // No folders yet: the plain list.
     if (!Object.keys(s.folders).length) {
-        list.innerHTML = names.map((n) => bookRowHtml(n)).join("") + archiveHtml;
+        list.innerHTML = activeHtml + names.map((n) => bookRowHtml(n)).join("") + archiveHtml;
         return;
     }
     const booksIn = (id) => names.filter((n) => folderOf(s.folders, s.bookFolder, n) === id);
@@ -1381,7 +1424,7 @@ function renderBooks() {
         folderHtml(fd.id, fd.name, countBooks(s.folders, s.bookFolder, names, fd.id),
             tree(fd.id) + booksIn(fd.id).map((n) => bookRowHtml(n)).join(""))).join("");
     const loose = booksIn(null);
-    list.innerHTML = tree(null) +
+    list.innerHTML = activeHtml + tree(null) +
         (loose.length ? folderHtml("", "Без папки", loose.length, loose.map((n) => bookRowHtml(n)).join("")) : "") +
         archiveHtml;
 }
@@ -1703,6 +1746,9 @@ function bindModal(m) {
         const actEl = e.target.closest("[data-act]");
         const act = actEl?.dataset.act;
         const uid = entryUid(e.target);
+        if (act === "set-active") {
+            return setGlobalActive(actEl.dataset.id, !actEl.classList.contains("on"));
+        }
         if (act === "toggle-folder" && actEl.dataset.id === ARCHIVE) {
             settings().archiveOpen = !settings().archiveOpen;
             return saveAndRenderBooks();
@@ -1942,5 +1988,8 @@ function onWorldInfoUpdated(name, data) {
 export function initLore() {
     addWandMenuItem(MENU_ITEM_ID, "fa-book-atlas", "Лорбуки", openLorePopup);
     eventSource.on(event_types.WORLDINFO_UPDATED, onWorldInfoUpdated);
+    // Active books can change outside this window too; renderBooks does nothing while it is closed.
+    eventSource.on(event_types.WORLDINFO_SETTINGS_UPDATED, renderBooks);
+    eventSource.on(event_types.CHAT_CHANGED, renderBooks);
     console.log(`${TAG} Lorebooks module loaded`);
 }

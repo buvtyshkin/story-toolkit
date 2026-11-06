@@ -1547,6 +1547,26 @@
     .stk-lore-hit .stk-lore-where .stk-lore-linkbtn { padding: 4px 0; }
 }
 
+/* Active books: the dot is SillyTavern's global selection, the small label a chat, persona or card link */
+.stk-lore-activate {
+    flex-shrink: 0;
+    width: 26px;
+    background: transparent;
+    color: inherit;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    opacity: 0.4;
+    font-size: 0.95em;
+}
+.stk-lore-activate:hover { background: rgba(128, 128, 128, 0.15); opacity: 0.85; }
+/* A fixed green, as on N and G: --stk-lore-on is transparent in themes that leave ST's outline colour unset. */
+.stk-lore-activate.on { color: #4caf50; opacity: 1; }
+.stk-lore-src { display: block; font-size: 0.78em; color: #4caf50; opacity: 0.9; }
+@media (max-width: 1000px) {
+    .stk-lore-activate { width: 36px; font-size: 1.1em; }
+}
+
 /* ═══ end Lorebooks ═══ */
 
 /* Guide: набор гайдов — плашки */

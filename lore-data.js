@@ -539,3 +539,24 @@ export function preview(content, max = 110) {
     const t = line.trim();
     return t.length > max ? t.slice(0, max - 1).trimEnd() + "…" : t;
 }
+
+// ── Active books ──
+
+/**
+ * Where a book is active from right now. Plain lists in, so this needs no SillyTavern.
+ * active: { global: [], chat: name|null, persona: name|null, character: [] }
+ * Only "global" is the player's own switch; the rest come from the chat, persona or card.
+ */
+export function activeSources(name, active) {
+    const out = [];
+    if (active.global?.includes(name)) out.push("global");
+    if (active.chat === name) out.push("chat");
+    if (active.persona === name) out.push("persona");
+    if (active.character?.includes(name)) out.push("character");
+    return out;
+}
+
+/** The books out of names that are active from anywhere, in the order of names. */
+export function activeBooks(names, active) {
+    return names.filter((n) => activeSources(n, active).length > 0);
+}

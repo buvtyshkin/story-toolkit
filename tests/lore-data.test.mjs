@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-    STANDARD, isMemoryEntry, deviations, applyPatch, newEntryFields,
+    STANDARD, isMemoryEntry, deviations, applyPatch, newEntryFields, activeSources, activeBooks,
     splitEntries, sortEntries, preview,
     childFolders, folderOf, folderPath, flatFolders, deleteFolder, countBooks,
     GROUP_FIELD, groupEntries, moveGroup, reorderPlan,
@@ -315,4 +315,19 @@ test("snippetOf shows the text around the first hit", () => {
     assert.match(s, /…$/);
     assert.ok(s.length < 140);
     assert.equal(snippetOf("Коротко.", ["нет"]), "Коротко.");
+});
+
+test("activeSources names every place a book is active from", () => {
+    const active = { global: ["A", "B"], chat: "B", persona: "C", character: ["D", "B"] };
+    assert.deepEqual(activeSources("A", active), ["global"]);
+    assert.deepEqual(activeSources("B", active), ["global", "chat", "character"]);
+    assert.deepEqual(activeSources("C", active), ["persona"]);
+    assert.deepEqual(activeSources("E", active), []);
+    assert.deepEqual(activeSources("A", { global: [], chat: null, persona: null, character: [] }), []);
+});
+
+test("activeBooks keeps the given order and drops the rest", () => {
+    const active = { global: ["C"], chat: "A", persona: null, character: [] };
+    assert.deepEqual(activeBooks(["A", "B", "C"], active), ["A", "C"]);
+    assert.deepEqual(activeBooks(["A"], { global: [], chat: null, persona: null, character: [] }), []);
 });

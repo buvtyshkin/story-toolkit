@@ -45,6 +45,8 @@ are near-duplicates of each other (e.g. "Семья" exists in 38 books).
 - [x] 5. Search across all books (the archive excluded).
 - [x] Extra (asked after step 2): "Порядок" mode — drag entries (or arrows) to set
       priorities in prompt order; entry <-> Memory Books memory (the stmemorybooks flag).
+- [x] Extra: choose the active book from the list (a dot on each row, SillyTavern's own
+      global selection), pinned group "Активные сейчас", labels for chat/persona/card books.
 - [x] Extra (asked with step 4): system folder "Архив" — archived books stay usable in
       SillyTavern but are left out of the book search, duplicates, comparisons and
       copy targets. Bulk actions back the book up first into the user's files
