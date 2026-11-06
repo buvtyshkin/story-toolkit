@@ -1626,6 +1626,7 @@ function renderEntries() {
     box.innerHTML = `
         <div class="stk-lore-bookhead">
             <button class="menu_button sf-card-btn stk-lore-back" data-act="back">← Лорбуки</button>
+            ${window.storyVision2 ? `<button class="menu_button sf-card-btn" data-act="open-bank" title="Паспорта персонажей, привязанные к этому лорбуку">🗂 Картотека</button>` : ""}
             <h4 class="stk-lore-bookname">${escHtml(state.book)}${isArchived(state.book) ? ` <span class="stk-lore-archtag" title="В архиве: не участвует в поиске дублей и сравнениях">🗄 архив</span>` : ""}</h4>
         </div>
         ${state.compare ? compareHtml() : `<div class="stk-lore-toolbar">
@@ -1746,6 +1747,11 @@ function bindModal(m) {
         const actEl = e.target.closest("[data-act]");
         const act = actEl?.dataset.act;
         const uid = entryUid(e.target);
+        if (act === "open-bank") {
+            const book = state.book;
+            closeModal();
+            return window.storyVision2.open({ tab: "bank", book });
+        }
         if (act === "set-active") {
             return setGlobalActive(actEl.dataset.id, !actEl.classList.contains("on"));
         }
