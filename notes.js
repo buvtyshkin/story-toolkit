@@ -13,7 +13,7 @@
 // ============================================================
 
 import { getContext, eventSource, event_types, toolkitSettings, saveSettings } from "./st.js";
-import { addWandMenuItem, escHtml } from "./utils.js";
+import { addRailButton, addWandMenuItem, escHtml } from "./utils.js";
 import { isHelperGenerating } from "./helper.js";
 
 const TAG = "[STK Notes]";
@@ -183,7 +183,7 @@ function addInputIndicator() {
     $(`#${INDICATOR_ID}`).remove();
     const $n = $(`<div id="${INDICATOR_ID}" class="interactable" tabindex="0">N</div>`);
     $n.on("click", openNotesPopup);
-    $("#leftSendForm").append($n);
+    addRailButton($n);
 }
 
 function plural(n, one, few, many) {

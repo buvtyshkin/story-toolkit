@@ -780,17 +780,44 @@
 }
 .stk-modal-actions .menu_button { flex: 1; }
 
-/* Guide: G indicator next to the chat input — green when a guide is set */
-#leftSendForm > #stk_guide_indicator {
-    width: calc(var(--bottomFormBlockSize) * 0.7);
-    font-weight: 700;
-    font-size: 0.9em;
-    user-select: none;
-    opacity: 0.35;
+/* Side rail: module buttons beside the chat column. Under the side panels (z-index),
+   so an opened character card simply covers it. Hidden where the column fills the screen. */
+#stk_rail {
+    position: fixed;
+    z-index: 31;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 36px;
 }
-#leftSendForm > #stk_guide_indicator.stk-guide-on {
+#stk_rail:empty { display: none; }
+#stk_rail > div {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    box-sizing: border-box;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 10px;
+    background: var(--SmartThemeBlurTintColor);
+    color: var(--SmartThemeBodyColor);
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+    user-select: none;
+    transition: border-color 0.15s;
+}
+#stk_rail > div:hover { border-color: var(--SmartThemeQuoteColor); }
+@media (max-width: 1000px) {
+    #stk_rail { display: none; }
+}
+
+/* Guide: G on the rail — dim when empty, green when a guide is set */
+#stk_rail > #stk_guide_indicator { color: var(--SmartThemeEmColor); }
+#stk_rail > #stk_guide_indicator.stk-guide-on {
     color: #4caf50;
-    opacity: 1;
+    border-color: rgba(76, 175, 80, 0.6);
     text-shadow: 0 0 4px rgba(76, 175, 80, 0.6);
 }
 
@@ -1580,10 +1607,9 @@
 .stk-guide-import-row input { margin-top: 3px; }
 .stk-guide-import-row small { opacity: 0.65; }
 
-/* Guide на узком экране: отдельная G не встаёт третьей в столбик к меню и палочке —
-   о взведённом гайде говорит точка на волшебной палочке, открывается гайд из её меню. */
+/* Guide на узком экране: панели сбоку нет места — о взведённом гайде говорит
+   точка на волшебной палочке, открывается гайд из её меню. */
 @media (max-width: 1000px) {
-    #leftSendForm > #stk_guide_indicator { display: none; }
     #extensionsMenuButton.stk-guide-armed { position: relative; }
     #extensionsMenuButton.stk-guide-armed::after {
         content: "";
@@ -1609,17 +1635,11 @@
     font-weight: 600;
 }
 
-/* Notes: N indicator next to the chat input — green while notes are active */
-#leftSendForm > #stk_notes_indicator {
-    width: calc(var(--bottomFormBlockSize) * 0.7);
-    font-weight: 700;
-    font-size: 0.9em;
-    user-select: none;
-    opacity: 0.35;
-}
-#leftSendForm > #stk_notes_indicator.stk-notes-on {
+/* Notes: N on the rail — dim when empty, green while notes are active */
+#stk_rail > #stk_notes_indicator { color: var(--SmartThemeEmColor); }
+#stk_rail > #stk_notes_indicator.stk-notes-on {
     color: #4caf50;
-    opacity: 1;
+    border-color: rgba(76, 175, 80, 0.6);
     text-shadow: 0 0 4px rgba(76, 175, 80, 0.6);
 }
 
@@ -1669,7 +1689,6 @@
 /* Notes на узком экране: как у Guide — N спрятана, об активных заметках говорит
    точка на волшебной палочке (та же, что у Guide), открываются заметки из её меню. */
 @media (max-width: 1000px) {
-    #leftSendForm > #stk_notes_indicator { display: none; }
     #extensionsMenuButton.stk-notes-armed { position: relative; }
     #extensionsMenuButton.stk-notes-armed::after {
         content: "";

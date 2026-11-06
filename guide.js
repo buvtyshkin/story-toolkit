@@ -10,7 +10,7 @@
 // ============================================================
 
 import { getContext, eventSource, event_types, toolkitSettings, saveSettings, getPopupClass } from "./st.js";
-import { addWandMenuItem, escHtml } from "./utils.js";
+import { addRailButton, addWandMenuItem, escHtml } from "./utils.js";
 import { isHelperGenerating } from "./helper.js";
 
 const TAG = "[STK Guide]";
@@ -249,13 +249,13 @@ function onChatChanged() {
     updateIndicator();
 }
 
-// ── UI: wand menu indicator + G next to the chat input ──
+// ── UI: wand menu indicator + G on the side rail ──
 
 function addInputIndicator() {
     $(`#${INDICATOR_ID}`).remove();
     const $g = $(`<div id="${INDICATOR_ID}" class="interactable" tabindex="0">G</div>`);
     $g.on("click", openGuidePopup);
-    $("#leftSendForm").append($g);
+    addRailButton($g);
 }
 
 function updateIndicator() {
