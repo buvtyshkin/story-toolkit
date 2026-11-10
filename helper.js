@@ -11,6 +11,9 @@
 //  chat_metadata (per-chat, переживает перезагрузку).
 //  Подключение — текущее или любой Connection Profile: на время
 //  запроса переключаемся через /profile и возвращаемся обратно.
+//  Варианты может прислать и Claude из Cowork через коннектор
+//  Claude Bridge: они приходят файлом-«ящиком» и встают как
+//  обычная генерация с пометкой «Claude (Cowork)», без API.
 // ============================================================
 
 import { getContext, generateQuietPrompt, eventSource, event_types, toolkitSettings, saveSettings } from "./st.js";
@@ -23,6 +26,8 @@ const OVERLAY_ID = "stk-helper-overlay";
 const PROMPT_OVERLAY_ID = "stk-helper-prompt-overlay";
 const MAX_COUNT = 10;
 const KEEP_GENERATIONS = 5; // swipes kept per chat; older ones are dropped
+const INBOX_URL = "/user/files/claude-bridge-inbox.json"; // written by the Claude Bridge connector
+const INBOX_POLL_MS = 4000;
 
 const DEFAULT_PROMPTS = {
     base:
@@ -148,6 +153,47 @@ function setIndex(i) {
     if (!h || i < 0 || i >= h.generations.length) return;
     h.index = i;
     saveMeta();
+}
+
+// ── Variants from Claude (Cowork) through the Claude Bridge connector ──
+
+let inboxBusy = false;
+
+/** The connector keeps only the last delivery; the chat remembers which one it already took. */
+async function checkInbox() {
+    if (inboxBusy || document.hidden || busy) return;
+    inboxBusy = true;
+    try {
+        const r = await fetch(INBOX_URL, { cache: "no-store" });
+        if (!r.ok) return;
+        const box = await r.json();
+        if (!box?.id || !Array.isArray(box.variants) || !box.variants.length) return;
+        // A delivery for another chat waits until that chat is open.
+        if (!currentChatId() || box.chatId !== currentChatId()) return;
+        if (history()?.bridgeSeen === box.id) return;
+        const variants = box.variants.map((v) => String(v)).filter((v) => v.trim());
+        addGeneration({
+            id: uid(),
+            bridgeId: box.id,
+            timestamp: Date.parse(box.time) || Date.now(),
+            count: variants.length,
+            direction: String(box.direction || ""),
+            correction: null,
+            profile: "Claude (Cowork)",
+            variants,
+            raw: "",
+            tag: uid(),
+            usage: null,
+        });
+        history().bridgeSeen = box.id;
+        saveMeta();
+        renderPopup();
+        toastr.info(`Claude прислал вариантов: ${variants.length}. Нажми, чтобы открыть.`, "Little Helper", { onclick: openHelperPopup, timeOut: 8000 });
+    } catch (e) {
+        // A half-written or missing file is retried on the next tick.
+    } finally {
+        inboxBusy = false;
+    }
 }
 
 function currentChatId() {
@@ -328,7 +374,9 @@ function costLine(gen) {
     const fc = window.fisherCost;
     const el = document.createElement("div");
     el.className = "stk-helper-cost";
-    if (gen.usage && typeof fc?.lineHtml === "function") {
+    if (gen.bridgeId) {
+        el.textContent = "Claude через Cowork, по подписке, без API";
+    } else if (gen.usage && typeof fc?.lineHtml === "function") {
         el.innerHTML = fc.lineHtml(gen.usage);
     } else if (gen.usage) {
         // Fisher Cost disabled or not loaded: keep the stored figure visible anyway.
@@ -375,7 +423,7 @@ function renderResults(modal) {
     head.innerHTML = `
         <button class="menu_button sf-card-btn" data-nav="prev" title="Предыдущая генерация" ${h.index > 0 ? "" : "disabled"}>◀</button>
         <span class="stk-helper-counter">${h.index + 1}/${total}</span>
-        <button class="menu_button sf-card-btn" data-nav="next" title="${h.index < total - 1 ? "Следующая генерация" : gen.correction ? "Ещё раз с этой коррекцией" : "Новая генерация"}">▶</button>
+        <button class="menu_button sf-card-btn" data-nav="next" title="${h.index < total - 1 ? "Следующая генерация" : gen.bridgeId ? "Новые варианты от Claude проси в Cowork" : gen.correction ? "Ещё раз с этой коррекцией" : "Новая генерация"}">▶</button>
         <span class="stk-helper-info">${escHtml(info)}</span>`;
     head.querySelector('[data-nav="prev"]').addEventListener("click", () => {
         setIndex(h.index - 1);
@@ -387,6 +435,9 @@ function renderResults(modal) {
         if (h.index < total - 1) {
             setIndex(h.index + 1);
             renderPopup();
+        } else if (gen.bridgeId) {
+            // Claude's variants come from Cowork; a new request here would go to the paid API.
+            toastr.info("Новые варианты от Claude проси в Cowork: напиши ему «ещё варианты в хелпер».", "Little Helper");
         } else {
             generate(gen.correction || null);
         }
@@ -617,7 +668,11 @@ export function initHelper() {
     S();
     addWandMenuItem(MENU_ITEM_ID, "fa-hand-sparkles", "Little Helper", openHelperPopup);
     // History is per-chat: an open popup must follow the chat switch.
-    if (eventSource && event_types) eventSource.on(event_types.CHAT_CHANGED, () => renderPopup());
+    if (eventSource && event_types) eventSource.on(event_types.CHAT_CHANGED, () => {
+        renderPopup();
+        checkInbox();
+    });
+    setInterval(checkInbox, INBOX_POLL_MS);
     window.addEventListener("fisher-cost:usage", onFisherUsage);
     console.log(`${TAG} Little Helper module loaded`);
 }
