@@ -19,6 +19,8 @@
 //  дублей, сравнениях и копировании. Перед массовыми действиями
 //  лорбук сохраняется в файлы пользователя (lorebook-backup_…).
 //  Поиск по записям — по всем лорбукам, кроме архива.
+//  «В Word» выгружает включённые записи открытого лорбука в .docx
+//  для чтения и правки руками (docx.js).
 // ============================================================
 
 import { getContext, getPopupClass, toolkitSettings, saveSettings, eventSource, event_types, worldInfo } from "./st.js";
@@ -32,6 +34,7 @@ import {
     searchWords, searchEntries, highlightParts, snippetOf,
     activeSources, activeBooks,
 } from "./lore-data.js";
+import { lorebookDocx, docxFileName } from "./docx.js";
 
 const TAG = "[STK Lore]";
 const MENU_ITEM_ID = "stk_lore_menu_item";
@@ -320,6 +323,27 @@ async function openBook(name, uid = null) {
     if (state.openUid !== null) {
         modal()?.querySelector(`.stk-lore-entry[data-uid="${state.openUid}"]`)?.scrollIntoView({ block: "start" });
     }
+}
+
+/** The open book's enabled entries as a Word file, read fresh from disk after pending edits. */
+async function exportDocx() {
+    await flushAll();
+    const data = await getContext().loadWorldInfo(state.book);
+    if (!data?.entries) {
+        toastr.error(`Лорбук «${state.book}» не загрузился.`, "Лорбуки");
+        return;
+    }
+    const blob = new Blob([lorebookDocx(state.book, data, settings().groups)], {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = docxFileName(state.book);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
 async function addEntry() {
@@ -1637,6 +1661,7 @@ function renderEntries() {
             <button class="menu_button" data-act="add">＋ Новая запись</button>
             <button class="menu_button" data-act="groups">🗂 Группы</button>
             <button class="menu_button" data-act="compare">⇄ Сравнить</button>
+            <button class="menu_button" data-act="export-docx" title="Включённые записи этого лорбука — в документ Word, чтобы читать и править руками">📄 В Word</button>
             <button class="menu_button" data-act="select-mode">☑ Выбрать</button>`}
             <button class="menu_button stk-lore-sortbtn${state.sortMode ? " active" : ""}" data-act="sort-mode">${state.sortMode ? "✓ Готово" : "↕ Порядок"}</button>`}
             <span class="stk-lore-stats">${regular.length} записей${off ? ` · выкл. ${off}` : ""}${odd ? ` · ⚠ ${odd}` : ""}</span>
@@ -1780,6 +1805,7 @@ function bindModal(m) {
         if (act === "copies") { hideTip(); return copiesMenu(actEl, uid); }
         if (act === "versions") return versionsPanel(uid);
         if (act === "compare") return compareMenu(actEl);
+        if (act === "export-docx") return exportDocx();
         if (act === "compare-close") {
             state.compare = null;
             return renderEntries();
