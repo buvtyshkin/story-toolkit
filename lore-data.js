@@ -540,6 +540,28 @@ export function preview(content, max = 110) {
     return t.length > max ? t.slice(0, max - 1).trimEnd() + "…" : t;
 }
 
+// ── Token counts ──
+
+/**
+ * Offline guess of Claude Opus 5.5 tokens, shown until the exact count from
+ * Anthropic arrives (or when it cannot). Measured on the user's own lorebooks,
+ * 2026-11-13: Russian prose ~2.2 characters per token, English ~2.7, so the
+ * ratio slides with the share of Cyrillic letters. Within ~10% on real entries.
+ */
+export function estimateTokens(text) {
+    const s = String(text || "");
+    if (!s.trim()) return 0;
+    const cyr = (s.match(/[а-яё]/gi) || []).length;
+    const lat = (s.match(/[a-z]/gi) || []).length;
+    const share = cyr + lat ? cyr / (cyr + lat) : 1;
+    return Math.max(1, Math.round(s.length / (2.7 - 0.5 * share)));
+}
+
+/** "1 234 ток." — exact counts plain, estimates with ≈. */
+export function tokenLabel(tokens, exact) {
+    return `${exact ? "" : "≈ "}${Number(tokens).toLocaleString("ru-RU")} ток.`;
+}
+
 // ── Active books ──
 
 /**

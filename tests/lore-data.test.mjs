@@ -8,7 +8,7 @@ import {
     GROUP_FIELD, groupEntries, moveGroup, reorderPlan,
     normTitle, buildIndex, copiesOf, versionsOf, compareBooks, diffText,
     placeCopy, parsePriority, backupFileName,
-    searchWords, searchEntries, highlightParts, snippetOf,
+    searchWords, searchEntries, highlightParts, snippetOf, estimateTokens, tokenLabel,
 } from "../lore-data.js";
 
 const standard = (extra = {}) => ({ uid: 0, comment: "x", content: "y", order: 100, disable: false, ...STANDARD, ...extra });
@@ -330,4 +330,18 @@ test("activeBooks keeps the given order and drops the rest", () => {
     const active = { global: ["C"], chat: "A", persona: null, character: [] };
     assert.deepEqual(activeBooks(["A", "B", "C"], active), ["A", "C"]);
     assert.deepEqual(activeBooks(["A"], { global: [], chat: null, persona: null, character: [] }), []);
+});
+
+test("estimateTokens follows the measured Opus 5.5 ratios: ~2.2 chars per token in Russian, ~2.7 in English", () => {
+    assert.equal(estimateTokens(""), 0);
+    assert.equal(estimateTokens("   \n"), 0);
+    assert.equal(estimateTokens("а".repeat(2200)), 1000);
+    assert.equal(estimateTokens("a".repeat(2700)), 1000);
+    const mixed = estimateTokens("Ник Фишер — бывший морпех из Бруклина, позывной Cerberus.");
+    assert.ok(mixed > 57 / 2.7 && mixed < 57 / 2.2 + 1, String(mixed));
+});
+
+test("tokenLabel marks estimates with ≈ and groups thousands", () => {
+    assert.equal(tokenLabel(1234, true).replace(/\s/g, " "), "1 234 ток.");
+    assert.equal(tokenLabel(56, false), "≈ 56 ток.");
 });

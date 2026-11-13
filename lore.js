@@ -21,6 +21,11 @@
 //  Поиск по записям — по всем лорбукам, кроме архива.
 //  «В Word» выгружает включённые записи открытого лорбука в .docx
 //  для чтения и правки руками (docx.js).
+//
+//  Счётчик у открытой записи — токены Claude Opus 5.5. Точное число
+//  даёт Anthropic (count_tokens, бесплатно) через серверный плагин
+//  fisher-tokens, ключ остаётся на сервере; пока ответа нет или
+//  плагин недоступен — оценка «≈» по доле кириллицы (lore-data.js).
 // ============================================================
 
 import { getContext, getPopupClass, toolkitSettings, saveSettings, eventSource, event_types, worldInfo } from "./st.js";
@@ -32,7 +37,7 @@ import {
     buildIndex, copiesOf, versionsOf, compareBooks, diffText,
     placeCopy, parsePriority, backupFileName,
     searchWords, searchEntries, highlightParts, snippetOf,
-    activeSources, activeBooks,
+    activeSources, activeBooks, estimateTokens, tokenLabel,
 } from "./lore-data.js";
 import { lorebookDocx, docxFileName } from "./docx.js";
 
@@ -172,6 +177,65 @@ function mutateBook(name, change, { backup = false } = {}) {
         toastr.error("Не удалось сохранить лорбук: " + (e?.message || e), "Лорбуки");
         return false;
     });
+}
+
+// ── Token counter ──
+
+const COUNT_URL = "/api/plugins/fisher-tokens/count";
+const TOKEN_MODEL = "claude-opus-5-5";
+const COUNT_DELAY_MS = 1200;   // ask Anthropic once typing pauses, not on every key
+const TOKEN_CACHE_MAX = 300;
+const tokenCache = new Map();  // entry text -> exact token count
+let countTimer = null;
+let countBroken = "";          // why exact counts are off until reload (no plugin, no key)
+
+async function countExact(text) {
+    const response = await fetch(COUNT_URL, {
+        method: "POST",
+        headers: getContext().getRequestHeaders(),
+        body: JSON.stringify({ model: TOKEN_MODEL, blocks: [{ key: "entry", text }] }),
+    });
+    if (response.status === 404) throw Object.assign(new Error("серверный плагин fisher-tokens не найден"), { lasting: true });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.error) {
+        const message = data.error || `HTTP ${response.status}`;
+        throw Object.assign(new Error(message), { lasting: /API key/i.test(message) });
+    }
+    if (typeof data.counts?.entry !== "number") throw new Error(data.errors?.entry || "нет ответа");
+    return data.counts.entry;
+}
+
+/** Fills the counter: exact if Anthropic has counted this text, the estimate otherwise. */
+function setTokenLabel(label, text) {
+    const exact = tokenCache.has(text) || !text.trim();
+    const tokens = exact ? (tokenCache.get(text) ?? 0) : estimateTokens(text);
+    label.textContent = tokenLabel(tokens, exact);
+    label.title = exact
+        ? `Токены Claude Opus 5.5, точный подсчёт Anthropic · ${text.length} симв.`
+        : `Примерная оценка, токены Claude Opus 5.5 · ${text.length} симв.` +
+          (countBroken ? `\nТочный подсчёт недоступен: ${countBroken}` : "");
+}
+
+/** Recounts the open entry after `delay`; a reply for text that has since changed is ignored. */
+function refreshTokens(delay = 0) {
+    clearTimeout(countTimer);
+    countTimer = setTimeout(async () => {
+        const entry = modal()?.querySelector(".stk-lore-entry.open");
+        const area = entry?.querySelector(".stk-lore-text");
+        const label = entry?.querySelector(".stk-lore-chars");
+        if (!area || !label) return;
+        const text = area.value;
+        if (!tokenCache.has(text) && text.trim() && !countBroken) {
+            try {
+                tokenCache.set(text, await countExact(text));
+                while (tokenCache.size > TOKEN_CACHE_MAX) tokenCache.delete(tokenCache.keys().next().value);
+            } catch (e) {
+                console.warn(`${TAG} token count failed:`, e);
+                if (e.lasting) countBroken = e.message;
+            }
+        }
+        if (label.isConnected && area.value === text) setTokenLabel(label, text);
+    }, delay);
 }
 
 const BACKUP_KEEP = 40;
@@ -1617,7 +1681,7 @@ function entryHtml(e, memory = false) {
                 ${versions.length ? `<button class="stk-lore-linkbtn" data-act="versions">≠ Другие версии текста с этим названием: ${versions.length} — сравнить</button>` : ""}
             </div>` : ""}
             <div class="stk-lore-edit-foot">
-                <span class="stk-lore-chars">${(e.content || "").length} симв.</span>
+                <span class="stk-lore-chars">${tokenLabel(tokenCache.get(e.content || "") ?? estimateTokens(e.content), tokenCache.has(e.content || ""))}</span>
                 ${memory
                     ? `<button class="menu_button sf-card-btn" data-act="to-regular" title="Убрать из воспоминаний Memory Books">↩ В обычные записи</button>`
                     : `<button class="menu_button sf-card-btn" data-act="to-memory" title="Сделать воспоминанием Memory Books">🧠 В воспоминания</button>`}
@@ -1683,6 +1747,7 @@ function renderEntries() {
         saveSettings();
     });
     box.querySelectorAll(".stk-lore-text").forEach(autosize);
+    refreshTokens();
 }
 
 /** Entries under collapsible group headers; inside a group the styling tells on from off. */
@@ -1926,7 +1991,8 @@ function bindModal(m) {
         if (e.target.classList.contains("stk-lore-text")) {
             autosize(e.target);
             const chars = e.target.closest(".stk-lore-entry").querySelector(".stk-lore-chars");
-            if (chars) chars.textContent = `${e.target.value.length} симв.`;
+            if (chars) setTokenLabel(chars, e.target.value);
+            refreshTokens(COUNT_DELAY_MS);
             queueTyping(uid, "content", e.target.value);
         } else if (e.target.classList.contains("stk-lore-title-input")) {
             const label = e.target.closest(".stk-lore-entry").querySelector(".stk-lore-title");
