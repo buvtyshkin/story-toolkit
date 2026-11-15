@@ -8,7 +8,7 @@ import {
     GROUP_FIELD, groupEntries, moveGroup, reorderPlan,
     normTitle, buildIndex, copiesOf, versionsOf, compareBooks, diffText,
     placeCopy, parsePriority, backupFileName,
-    searchWords, searchEntries, highlightParts, snippetOf, estimateTokens, tokenLabel,
+    searchWords, searchEntries, highlightParts, snippetOf, estimateTokens, tokenLabel, enabledTexts,
 } from "../lore-data.js";
 
 const standard = (extra = {}) => ({ uid: 0, comment: "x", content: "y", order: 100, disable: false, ...STANDARD, ...extra });
@@ -344,4 +344,18 @@ test("estimateTokens follows the measured Opus 5.5 ratios: ~2.2 chars per token 
 test("tokenLabel marks estimates with ≈ and groups thousands", () => {
     assert.equal(tokenLabel(1234, true).replace(/\s/g, " "), "1 234 ток.");
     assert.equal(tokenLabel(56, false), "≈ 56 ток.");
+});
+
+test("enabledTexts: enabled entries only, chronologies apart, unsaved text wins", () => {
+    const data = { entries: {
+        1: { uid: 1, content: "Кира" },
+        2: { uid: 2, content: "Прага", stmemorybooks: true },
+        3: { uid: 3, content: "выключена", disable: true },
+        4: { uid: 4, content: "Креветка", stmemorybooks: true },
+        5: { uid: 5, content: "старое воспоминание", stmemorybooks: true, disable: true },
+        6: { uid: 6, content: "   " },
+    } };
+    assert.deepEqual(enabledTexts(data), { memories: "Прага\nКреветка", regular: "Кира" });
+    assert.deepEqual(enabledTexts(data, new Map([[1, "Кира Найтли"]])), { memories: "Прага\nКреветка", regular: "Кира Найтли" });
+    assert.deepEqual(enabledTexts(null), { memories: "", regular: "" });
 });

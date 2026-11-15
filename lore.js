@@ -26,6 +26,8 @@
 //  даёт Anthropic (count_tokens, бесплатно) через серверный плагин
 //  fisher-tokens, ключ остаётся на сервере; пока ответа нет или
 //  плагин недоступен — оценка «≈» по доле кириллицы (lore-data.js).
+//  Над списком — сумма по включённым записям книги: всего, хронологии
+//  (воспоминания Memory Books) и остальное, тем же подсчётом.
 // ============================================================
 
 import { getContext, getPopupClass, toolkitSettings, saveSettings, eventSource, event_types, worldInfo } from "./st.js";
@@ -37,7 +39,7 @@ import {
     buildIndex, copiesOf, versionsOf, compareBooks, diffText,
     placeCopy, parsePriority, backupFileName,
     searchWords, searchEntries, highlightParts, snippetOf,
-    activeSources, activeBooks, estimateTokens, tokenLabel,
+    activeSources, activeBooks, estimateTokens, tokenLabel, enabledTexts,
 } from "./lore-data.js";
 import { lorebookDocx, docxFileName } from "./docx.js";
 
@@ -189,11 +191,12 @@ const tokenCache = new Map();  // entry text -> exact token count
 let countTimer = null;
 let countBroken = "";          // why exact counts are off until reload (no plugin, no key)
 
-async function countExact(text) {
+/** Exact counts for several texts in one request: { counts: { key: tokens }, errors: { key: why } }. */
+async function countBlocks(blocks) {
     const response = await fetch(COUNT_URL, {
         method: "POST",
         headers: getContext().getRequestHeaders(),
-        body: JSON.stringify({ model: TOKEN_MODEL, blocks: [{ key: "entry", text }] }),
+        body: JSON.stringify({ model: TOKEN_MODEL, blocks }),
     });
     if (response.status === 404) throw Object.assign(new Error("серверный плагин fisher-tokens не найден"), { lasting: true });
     const data = await response.json().catch(() => ({}));
@@ -201,8 +204,25 @@ async function countExact(text) {
         const message = data.error || `HTTP ${response.status}`;
         throw Object.assign(new Error(message), { lasting: /API key/i.test(message) });
     }
-    if (typeof data.counts?.entry !== "number") throw new Error(data.errors?.entry || "нет ответа");
-    return data.counts.entry;
+    return { counts: data.counts || {}, errors: data.errors || {} };
+}
+
+async function countExact(text) {
+    const { counts, errors } = await countBlocks([{ key: "entry", text }]);
+    if (typeof counts.entry !== "number") throw new Error(errors.entry || "нет ответа");
+    return counts.entry;
+}
+
+function cacheTokens(text, tokens) {
+    tokenCache.set(text, tokens);
+    while (tokenCache.size > TOKEN_CACHE_MAX) tokenCache.delete(tokenCache.keys().next().value);
+}
+
+/** A count for a text: exact once Anthropic has counted it, the estimate until then. */
+function tokensOf(text) {
+    return tokenCache.has(text) || !text.trim()
+        ? { tokens: tokenCache.get(text) ?? 0, exact: true }
+        : { tokens: estimateTokens(text), exact: false };
 }
 
 /** Fills the counter: exact if Anthropic has counted this text, the estimate otherwise. */
@@ -227,14 +247,62 @@ function refreshTokens(delay = 0) {
         const text = area.value;
         if (!tokenCache.has(text) && text.trim() && !countBroken) {
             try {
-                tokenCache.set(text, await countExact(text));
-                while (tokenCache.size > TOKEN_CACHE_MAX) tokenCache.delete(tokenCache.keys().next().value);
+                cacheTokens(text, await countExact(text));
             } catch (e) {
                 console.warn(`${TAG} token count failed:`, e);
                 if (e.lasting) countBroken = e.message;
             }
         }
         if (label.isConnected && area.value === text) setTokenLabel(label, text);
+    }, delay);
+}
+
+// ── Book total ──
+
+let totalTimer = null;
+
+/** The book's enabled entries as they stand, text still being typed included. */
+function bookTexts() {
+    const edits = new Map();
+    for (const [uid, p] of pending) if (typeof p.patch.content === "string") edits.set(Number(uid), p.patch.content);
+    return enabledTexts(state.data, edits);
+}
+
+function setTotals() {
+    const box = modal()?.querySelector(".stk-lore-total");
+    if (!box || !state.data) return;
+    const texts = bookTexts();
+    const mem = tokensOf(texts.memories);
+    const rest = tokensOf(texts.regular);
+    const exact = mem.exact && rest.exact;
+    box.innerHTML = `Включено: <b>${tokenLabel(mem.tokens + rest.tokens, exact)}</b>` +
+        ` <span class="stk-lore-total-part">· хронологии ${tokenLabel(mem.tokens, mem.exact)} · остальное ${tokenLabel(rest.tokens, rest.exact)}</span>`;
+    box.title = "Включённые записи этой книги, токены Claude Opus 5.5." +
+        "\nХронологии — раздел «Воспоминания Memory Books», остальное — обычные записи." +
+        (exact ? "\nТочный подсчёт Anthropic." : "\n≈ — примерная оценка" + (countBroken ? `: точный подсчёт недоступен (${countBroken}).` : ", точное число скоро придёт."));
+}
+
+/** Shows the total at once and asks Anthropic for whatever part it has not counted yet. */
+function refreshTotals(delay = 0) {
+    clearTimeout(totalTimer);
+    setTotals();
+    totalTimer = setTimeout(async () => {
+        if (!state.data) return;
+        const texts = bookTexts();
+        const need = Object.entries(texts).filter(([, text]) => text.trim() && !tokenCache.has(text));
+        if (need.length && !countBroken) {
+            try {
+                const { counts, errors } = await countBlocks(need.map(([key, text]) => ({ key, text })));
+                for (const [key, text] of need) {
+                    if (typeof counts[key] === "number") cacheTokens(text, counts[key]);
+                    else console.warn(`${TAG} total count failed for ${key}:`, errors[key]);
+                }
+            } catch (e) {
+                console.warn(`${TAG} total count failed:`, e);
+                if (e.lasting) countBroken = e.message;
+            }
+        }
+        setTotals();
     }, delay);
 }
 
@@ -1730,6 +1798,7 @@ function renderEntries() {
             <button class="menu_button stk-lore-sortbtn${state.sortMode ? " active" : ""}" data-act="sort-mode">${state.sortMode ? "✓ Готово" : "↕ Порядок"}</button>`}
             <span class="stk-lore-stats">${regular.length} записей${off ? ` · выкл. ${off}` : ""}${odd ? ` · ⚠ ${odd}` : ""}</span>
         </div>
+        <div class="stk-lore-total"></div>
         ${state.sortMode ? sortModeHtml() : `
         <p class="stk-note">${state.select
             ? "Отметьте записи (нажатием на строку) — действия внизу."
@@ -1748,6 +1817,7 @@ function renderEntries() {
     });
     box.querySelectorAll(".stk-lore-text").forEach(autosize);
     refreshTokens();
+    refreshTotals();
 }
 
 /** Entries under collapsible group headers; inside a group the styling tells on from off. */
@@ -1994,6 +2064,7 @@ function bindModal(m) {
             if (chars) setTokenLabel(chars, e.target.value);
             refreshTokens(COUNT_DELAY_MS);
             queueTyping(uid, "content", e.target.value);
+            refreshTotals(COUNT_DELAY_MS);
         } else if (e.target.classList.contains("stk-lore-title-input")) {
             const label = e.target.closest(".stk-lore-entry").querySelector(".stk-lore-title");
             if (label) label.textContent = e.target.value || "без названия";

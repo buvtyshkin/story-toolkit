@@ -1000,6 +1000,9 @@
 .stk-lore-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .stk-lore-toolbar .menu_button { margin: 0; white-space: nowrap; }
 .stk-lore-stats { font-size: 0.85em; opacity: 0.65; }
+.stk-lore-total { margin-top: 6px; font-size: 0.85em; opacity: 0.8; }
+.stk-lore-total:empty { display: none; }
+.stk-lore-total-part { opacity: 0.8; }
 .stk-lore-list { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; }
 .stk-lore-divider {
     display: flex;

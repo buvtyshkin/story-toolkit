@@ -76,6 +76,19 @@ export function splitEntries(data) {
 }
 
 /**
+ * The text of the enabled entries, chronologies (Memory Books memories) apart from the rest,
+ * joined the way SillyTavern joins entries, one per line. `edits` (uid -> text) stands in
+ * for text still being typed and not saved yet.
+ */
+export function enabledTexts(data, edits = new Map()) {
+    const { regular, memories } = splitEntries(data);
+    const join = (list) => list.filter((e) => !e.disable)
+        .map((e) => String(edits.get(e.uid) ?? e.content ?? ""))
+        .filter((t) => t.trim()).join("\n");
+    return { memories: join(memories), regular: join(regular) };
+}
+
+/**
  * Does `b` come after `a` in the prompt? SillyTavern puts a higher priority
  * (order) closer to the end; on equal priority it sorts by uid ascending and
  * then unshifts every "before character" entry, so the higher uid ends up first.
