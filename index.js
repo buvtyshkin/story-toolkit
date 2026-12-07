@@ -7,6 +7,7 @@
 //    📚 Archive  — глобальное хранилище фрагментов (ex Story Archive)
 //    📝 Notes    — заметки мастеру со сроком жизни в ходах
 //    🧭 Guide    — направляемый ответ с жизненным циклом (новый)
+//    📋 Review   — свайп с рецензией на отклонённый ответ
 //    🪄 Little Helper — варианты хода за {{user}} (перевоплощение)
 //    🔎 Story Search — поиск по словам во всех чатах
 //    📖 Лорбуки — упрощённый редактор лорбуков
@@ -22,6 +23,8 @@ import { initForge } from "./forge.js";
 import { initArchive } from "./archive.js";
 import { initNotes } from "./notes.js";
 import { initGuide } from "./guide.js";
+import { initReview } from "./review.js";
+import { initGenerationTracker } from "./gen.js";
 import { initHelper } from "./helper.js";
 import { initSearch } from "./search.js";
 import { initLore } from "./lore.js";
@@ -32,6 +35,7 @@ const DEFAULT_MODULES = {
     archive: true,
     notes: true,
     guide: true,
+    review: true,
     helper: true,
     search: true,
     lore: true,
@@ -137,6 +141,7 @@ const MODULE_LABELS = {
     archive: "📚 Archive — хранилище фрагментов",
     notes: "📝 Notes — заметки мастеру со сроком",
     guide: "🧭 Guide — направляемый ответ",
+    review: "📋 Рецензия — свайп с рецензией",
     helper: "🪄 Little Helper — варианты хода за вас",
     search: "🔎 Story Search — поиск по всем чатам",
     lore: "📖 Лорбуки — упрощённый редактор",
@@ -189,6 +194,8 @@ jQuery(async () => {
     const t = loadToolkitSettings();
     migrateLegacy();
     createMasterPanel();
+    // Guide, Notes and Review read the type of the generation being assembled.
+    initGenerationTracker();
 
     const modules = [
         ["director", initDirector],
@@ -197,6 +204,8 @@ jQuery(async () => {
         // Before Guide: both insert at the tail, so the later one ends up lower.
         ["notes", initNotes],
         ["guide", initGuide],
+        // After Guide: the review sits lowest in the tail, right above the reply.
+        ["review", initReview],
         ["helper", initHelper],
         ["search", initSearch],
         ["lore", initLore],

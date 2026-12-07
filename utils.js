@@ -39,6 +39,58 @@ export function addWandMenuItem(id, faIcon, label, onClick) {
     return $item;
 }
 
+/**
+ * Новый свайп последнего ответа. Таверна генерирует, только когда открыт последний свайп, — сначала туда.
+ * failMessage — тост, если свайп не запустился (у каждого модуля свой).
+ */
+export async function rewriteLast(failMessage, tag = "[STK]") {
+    const ctx = SillyTavern.getContext();
+    const last = ctx.chat?.[ctx.chat.length - 1];
+    if (!last) return;
+    const lastSwipe = Math.max(0, (last.swipes?.length || 1) - 1);
+    try {
+        if ((last.swipe_id ?? 0) !== lastSwipe) {
+            await ctx.swipe.to(null, "right", { forceSwipeId: lastSwipe });
+        }
+        await ctx.swipe.right();
+    } catch (e) {
+        console.error(`${tag} rewrite failed`, e);
+        toastr.error(failMessage);
+    }
+}
+
+// ── JSON в файлах пользователя (data/<user>/user/files) ──
+//
+// settings.json Таверна сохраняет целиком из каждой вкладки, и вкладка со старой
+// копией затирает чужие правки. Общие наборы живут в файлах пользователя и
+// перечитываются при каждом открытии окна.
+
+/** { ok, data } — прочитано; { missing: true } — файла точно нет (404); { error } — сбой, файл не трогать. */
+export async function readUserJson(name) {
+    let r;
+    try {
+        r = await fetch(`/user/files/${name}`, { cache: "no-store" });
+    } catch (e) {
+        return { error: e.message || "сеть" };
+    }
+    if (r.status === 404) return { missing: true };
+    if (!r.ok) return { error: `HTTP ${r.status}` };
+    const data = await r.json().catch(() => undefined);
+    return data === undefined ? { error: "файл повреждён" } : { ok: true, data };
+}
+
+export async function writeUserJson(name, data) {
+    const bytes = new TextEncoder().encode(JSON.stringify(data, null, 2));
+    let bin = "";
+    for (const b of bytes) bin += String.fromCharCode(b);   // btoa понимает только Latin-1
+    const r = await fetch("/api/files/upload", {
+        method: "POST",
+        headers: SillyTavern.getContext().getRequestHeaders(),
+        body: JSON.stringify({ name, data: btoa(bin) }),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+}
+
 // ── Side rail: module buttons beside the chat column, not in the input form ──
 
 const RAIL_ID = "stk_rail";

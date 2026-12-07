@@ -15,6 +15,7 @@
 import { getContext, eventSource, event_types, toolkitSettings, saveSettings } from "./st.js";
 import { addRailButton, addWandMenuItem, escHtml } from "./utils.js";
 import { isHelperGenerating } from "./helper.js";
+import { isQuietGeneration } from "./gen.js";
 
 const TAG = "[STK Notes]";
 const META_KEY = "story_notes";
@@ -116,6 +117,8 @@ function onPromptReady(data) {
         // Little Helper writes the player's turn: notes for the master would
         // steer it wrongly and spend a turn of their life.
         if (isHelperGenerating()) return;
+        // Тихие запросы (Forge, Director, саммари) — не ход истории: заметки туда не идут.
+        if (isQuietGeneration()) return;
         const notes = getNotes();
         if (!notes.length) return;
         const chat = data.chat;

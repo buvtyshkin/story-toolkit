@@ -1726,3 +1726,119 @@
         pointer-events: none;
     }
 }
+
+/* ═══ Review (свайп с рецензией) ═══ */
+
+#stk_review_menu_item.stk-review-active .extensionsMenuExtensionButton {
+    color: var(--golden, #d4af37);
+}
+#stk_review_menu_item.stk-review-active span { font-weight: 600; }
+
+/* R on the rail — dim when empty, green while a review is armed */
+#stk_rail > #stk_review_indicator { color: var(--SmartThemeEmColor); }
+#stk_rail > #stk_review_indicator.stk-review-on {
+    color: #4caf50;
+    border-color: rgba(76, 175, 80, 0.6);
+    text-shadow: 0 0 4px rgba(76, 175, 80, 0.6);
+}
+
+/* overflow visible: with its own overflow the modal would be the scroll box for the sticky
+   buttons below, and it never scrolls (the overlay does), so they would not stick. */
+.stk-modal.stk-review-modal { max-width: 560px; overflow: visible; }
+.stk-review-target {
+    font-size: 0.85em;
+    opacity: 0.8;
+    margin-bottom: 8px;
+    overflow-wrap: anywhere;
+}
+.stk-review-armed-note { font-size: 0.85em; color: #4caf50; margin-bottom: 8px; }
+.stk-review-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 8px 0 4px;
+    font-size: 0.85em;
+}
+.stk-review-bar > span { opacity: 0.7; }
+.stk-review-bar .menu_button { margin: 0; flex: 0 0 auto; white-space: nowrap; }
+
+.stk-review-group {
+    border: 1px solid var(--SmartThemeBorderColor, #555);
+    border-radius: 6px;
+    margin: 6px 0;
+}
+.stk-review-group > summary {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    cursor: pointer;
+    user-select: none;
+    font-weight: 600;
+}
+.stk-review-group-count { font-weight: 400; font-size: 0.85em; color: var(--golden, #d4af37); }
+.stk-review-scale { padding: 6px 10px 8px; border-top: 1px solid rgba(128, 128, 128, 0.15); }
+.stk-review-scale-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.stk-review-name { cursor: help; }
+.stk-review-word { font-size: 0.85em; opacity: 0.55; white-space: nowrap; }
+.stk-review-scale.moved .stk-review-word { opacity: 1; font-weight: 600; }
+.stk-review-scale.good .stk-review-word { color: #4caf50; }
+.stk-review-scale.bad .stk-review-word { color: #e57373; }
+.stk-review-scale input[type="range"] {
+    width: 100%;
+    margin: 6px 0 0;
+    /* a finger drags the thumb instead of scrolling the window */
+    touch-action: pan-y;
+    accent-color: var(--golden, #d4af37);
+}
+.stk-review-hint { display: none; font-size: 0.8em; opacity: 0.65; margin-top: 2px; }
+.stk-review-scale.show-hint .stk-review-hint { display: block; }
+
+/* The buttons stay in sight while the overlay scrolls the list of scales */
+.stk-review-actions {
+    position: sticky;
+    bottom: -12px;   /* the overlay's padding: flush with the screen edge */
+    margin: 12px -16px -16px;
+    padding: 10px 16px 16px;
+    background: var(--SmartThemeBlurTintColor, #1a1a1a);
+    border-top: 1px solid var(--SmartThemeBorderColor, #555);
+    z-index: 1;
+}
+.stk-review-settings,
+.stk-review-editor { margin-top: 12px; }
+.stk-review-settings > summary,
+.stk-review-editor > summary { cursor: pointer; opacity: 0.75; }
+.stk-review-settings .checkbox_label { display: flex; gap: 6px; align-items: center; margin: 8px 0; }
+.stk-review-export { margin-top: 8px; }
+.stk-review-edit {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 8px 0;
+    padding: 6px;
+    border: 1px solid var(--SmartThemeBorderColor, #555);
+    border-radius: 6px;
+}
+.stk-review-edit .text_pole { margin: 0; }
+.stk-review-edit-row { display: flex; gap: 4px; align-items: center; }
+.stk-review-edit-row .text_pole { flex: 1; min-width: 0; }
+.stk-review-edit-row .menu_button { flex: 0 0 auto; margin: 0; padding: 4px 8px; }
+
+/* Узкий экран: R спрятана вместе с рейкой — о взведённой рецензии говорит точка на палочке. */
+@media (max-width: 1000px) {
+    #extensionsMenuButton.stk-review-armed { position: relative; }
+    #extensionsMenuButton.stk-review-armed::after {
+        content: "";
+        position: absolute;
+        top: 3px;
+        right: 1px;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #4caf50;
+        box-shadow: 0 0 4px rgba(76, 175, 80, 0.7);
+        pointer-events: none;
+    }
+    .stk-review-actions .menu_button { padding: 8px 4px; }
+}

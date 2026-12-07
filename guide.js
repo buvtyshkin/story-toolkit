@@ -10,8 +10,9 @@
 // ============================================================
 
 import { getContext, eventSource, event_types, toolkitSettings, saveSettings, getPopupClass } from "./st.js";
-import { addRailButton, addWandMenuItem, escHtml } from "./utils.js";
+import { addRailButton, addWandMenuItem, escHtml, rewriteLast } from "./utils.js";
 import { isHelperGenerating } from "./helper.js";
+import { isQuietGeneration } from "./gen.js";
 
 const TAG = "[STK Guide]";
 const META_KEY = "story_guide";
@@ -201,6 +202,9 @@ function onPromptReady(data) {
         // Little Helper writes the player's turn; a guide aimed at the
         // character's reply would steer it wrongly and be marked consumed.
         if (isHelperGenerating()) return;
+        // Тихие запросы (Forge, Director, саммари) — не ответ персонажа: гайд им ни к чему,
+        // и отработавшим он от них считаться не должен.
+        if (isQuietGeneration()) return;
         const g = getGuide();
         if (!g) return;
         const chat = data.chat;
@@ -416,7 +420,7 @@ async function openGuidePopup() {
         }
         if (!setGuide(r.text, r.mode, r.state)) return;
         overlay.remove();
-        await rewriteLast();
+        await rewriteLast("Guide: не удалось запустить свайп — гайд взведён, свайпните вручную", TAG);
     });
 
     document.getElementById("stk-guide-clear").addEventListener("click", () => {
@@ -541,23 +545,6 @@ function listQuickReplies() {
         }
     }
     return out;
-}
-
-/** Новый свайп последнего ответа. Таверна генерирует, только когда открыт последний свайп, — сначала туда. */
-async function rewriteLast() {
-    const ctx = getContext();
-    const last = ctx.chat?.[ctx.chat.length - 1];
-    if (!last) return;
-    const lastSwipe = Math.max(0, (last.swipes?.length || 1) - 1);
-    try {
-        if ((last.swipe_id ?? 0) !== lastSwipe) {
-            await ctx.swipe.to(null, "right", { forceSwipeId: lastSwipe });
-        }
-        await ctx.swipe.right();
-    } catch (e) {
-        console.error(`${TAG} rewrite failed`, e);
-        toastr.error("Guide: не удалось запустить свайп — гайд взведён, свайпните вручную");
-    }
 }
 
 /** escHtml не трогает кавычки (textContent → innerHTML), а значения стоят в атрибутах. */
