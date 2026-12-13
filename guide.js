@@ -580,6 +580,8 @@ export function initGuide() {
         }
         eventSource.on(event_types.CHAT_CHANGED, () => onChatChanged());
     }
+    // Указание, взведённое или снятое извне (Claude Bridge пишет его в метаданные чата): G — сразу.
+    document.addEventListener("stk:refresh", () => updateIndicator());
 
     console.log(`${TAG} Guide module loaded`);
 }

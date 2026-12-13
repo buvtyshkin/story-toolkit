@@ -375,6 +375,11 @@ export function initNotes() {
         }
         eventSource.on(event_types.CHAT_CHANGED, () => onChatChanged());
     }
+    // Заметки, добавленные извне (Claude Bridge пишет их в метаданные чата): N и окно — сразу.
+    document.addEventListener("stk:refresh", () => {
+        updateIndicator();
+        refreshPopup();
+    });
 
     console.log(`${TAG} Notes module loaded`);
 }
