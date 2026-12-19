@@ -202,7 +202,7 @@ function currentChatId() {
     return typeof ctx.getCurrentChatId === "function" ? ctx.getCurrentChatId() : ctx.chatId;
 }
 
-// ── Connection profiles (same approach as Director) ──
+// ── Connection profiles ──
 
 function getProfiles() {
     try {

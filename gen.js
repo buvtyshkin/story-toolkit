@@ -18,7 +18,7 @@ export function generationType() {
     return current;
 }
 
-/** Тихий запрос: Forge, Director, Little Helper и прочие generateQuietPrompt. */
+/** Тихий запрос: Forge, Little Helper и прочие generateQuietPrompt. */
 export function isQuietGeneration() {
     return current === "quiet";
 }

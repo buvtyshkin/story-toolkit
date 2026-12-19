@@ -2,7 +2,6 @@
 //  Story Toolkit — unified Fisher Universe extension
 //
 //  Modules:
-//    🎬 Director — пошаговый сюжетный план (ex Plot Director)
 //    🔥 Forge    — генерация вариантов вне чата (ex Story Forge)
 //    📚 Archive  — глобальное хранилище фрагментов (ex Story Archive)
 //    📝 Notes    — вклейки в историю чата: нити и справки
@@ -13,12 +12,11 @@
 //    📖 Лорбуки — упрощённый редактор лорбуков
 //
 //  Миграция: при первом запуске данные копируются из старых
-//  расширений (plot-director, story-forge, story-archive).
+//  расширений (story-forge, story-archive).
 //  Старые расширения после этого нужно удалить вручную!
 // ============================================================
 
 import { extension_settings, patchFromContext, toolkitSettings, saveSettings, EXT_NAME } from "./st.js";
-import { initDirector } from "./director.js";
 import { initForge } from "./forge.js";
 import { initArchive } from "./archive.js";
 import { initNotes } from "./notes.js";
@@ -30,7 +28,6 @@ import { initSearch } from "./search.js";
 import { initLore } from "./lore.js";
 
 const DEFAULT_MODULES = {
-    director: true,
     forge: true,
     archive: true,
     notes: true,
@@ -82,21 +79,6 @@ function migrateLegacy() {
         console.warn(`[${EXT_NAME}] Archive migration error:`, e);
     }
 
-    // ── Plot Director → director ──
-    // Per-chat планы живут в chat_metadata.plot_director — ключ сохранён,
-    // мигрировать их не нужно. Копируем только глобальные настройки и
-    // резервные копии планов из extension_settings.
-    try {
-        const old = extension_settings["plot-director"];
-        if (old && !t.director) {
-            t.director = structuredClone(old);
-            const plotCount = old.plots ? Object.keys(old.plots).length : 0;
-            report.push(`Director: настройки${plotCount ? `, резервных планов (${plotCount})` : ""}`);
-        }
-    } catch (e) {
-        console.warn(`[${EXT_NAME}] Director migration error:`, e);
-    }
-
     t.migrated = true;
     saveSettings();
 
@@ -104,7 +86,7 @@ function migrateLegacy() {
         console.log(`[${EXT_NAME}] Migrated legacy data:\n  ` + report.join("\n  "));
         toastr.success(
             "Данные перенесены:<br>" + report.join("<br>") +
-            "<br><br>⚠️ Удалите старые расширения (Plot Director, Story Forge, Story Archive), чтобы избежать дублей!",
+            "<br><br>⚠️ Удалите старые расширения (Story Forge, Story Archive), чтобы избежать дублей!",
             "🧰 Story Toolkit",
             { timeOut: 15000, escapeHtml: false }
         );
@@ -119,7 +101,6 @@ function warnIfLegacyStillActive() {
         const dupes = [];
         // Наши модули используют те же id/классы панелей, что и легаси-версии,
         // поэтому дубликат = элементов больше одного.
-        if (document.querySelectorAll("#plot_director_panel").length > 1) dupes.push("Plot Director");
         if (document.querySelectorAll(".story-forge-settings").length > 1) dupes.push("Story Forge");
         if (document.querySelectorAll(".story-archive-settings").length > 1) dupes.push("Story Archive");
         if (dupes.length) {
@@ -136,7 +117,6 @@ function warnIfLegacyStillActive() {
 // ── Master panel ─────────────────────────────────────────────
 
 const MODULE_LABELS = {
-    director: "🎬 Director — сюжетный план",
     forge: "🔥 Forge — генерация вариантов",
     archive: "📚 Archive — хранилище фрагментов",
     notes: "📝 Notes — заметки для модели: нити и справки",
@@ -198,7 +178,6 @@ jQuery(async () => {
     initGenerationTracker();
 
     const modules = [
-        ["director", initDirector],
         ["forge", initForge],
         ["archive", initArchive],
         ["notes", initNotes],

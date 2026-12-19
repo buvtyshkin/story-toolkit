@@ -194,7 +194,7 @@ function clearGuide(silent = false) {
     if (!silent) toastr.info("Guide: указание снято");
 }
 
-// ── Injection (same mechanism as Director: prompt interception) ──
+// ── Injection (prompt interception) ──
 
 function onPromptReady(data) {
     try {
@@ -202,7 +202,7 @@ function onPromptReady(data) {
         // Little Helper writes the player's turn; a guide aimed at the
         // character's reply would steer it wrongly and be marked consumed.
         if (isHelperGenerating()) return;
-        // Тихие запросы (Forge, Director, саммари) — не ответ персонажа: гайд им ни к чему,
+        // Тихие запросы (Forge, саммари) — не ответ персонажа: гайд им ни к чему,
         // и отработавшим он от них считаться не должен.
         if (isQuietGeneration()) return;
         const g = getGuide();
