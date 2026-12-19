@@ -18,6 +18,7 @@
 
 import { getContext, generateQuietPrompt, eventSource, event_types, toolkitSettings, saveSettings } from "./st.js";
 import { addWandMenuItem, escHtml, copyToClipboard, uid } from "./utils.js";
+import { threadsGuard } from "./notes.js";
 
 const TAG = "[STK Helper]";
 const META_KEY = "little_helper";
@@ -250,6 +251,7 @@ function buildPrompt(count, direction, correction = null) {
     } else if (direction) {
         parts.push(p.direction.replaceAll("{{direction}}", direction));
     }
+    parts.push(threadsGuard());   // нити видны в истории: пусть не проговорится в вариантах
     parts.push((count === 1 ? p.formatOne : p.formatMany).replaceAll("{{count}}", String(count)));
     return parts.map((s) => s.trim()).filter(Boolean).join("\n\n");
 }

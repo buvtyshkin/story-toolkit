@@ -1,40 +1,64 @@
 // ============================================================
-//  Story Toolkit — Notes module (заметки мастеру)
+//  Story Toolkit — Notes module (заметки для модели)
 //
-//  Постоянная инструкция в пресете со временем самоусиливается:
-//  модель каждый ход читает правило и свои прошлые ответы на него.
-//  Заметка живёт ограниченное число ходов: поправила курс — ушла.
-//  Игрок пишет её как наблюдение, а не как правило.
+//  Вклейки в историю чата: «Нити» (скрытая правда мира, игрок видит
+//  только размытый текст) и «Справка» (сведения о месте, людях,
+//  каноне). Вклейка стоит сразу после своего сообщения-якоря и
+//  никогда не двигается, поэтому для кэша она — часть истории.
+//  На экране чата и в тексте сообщений её нет.
 //
-//  Механика — как у Guide: перехват промпта, хранение в
-//  chat_metadata. Срок считается в сообщениях игрока: заметка,
-//  дошедшая до модели, теряет один ход на следующем MESSAGE_SENT.
-//  Свайпы и регенерации срок не расходуют.
+//  Хранение — chat_metadata.story_inserts, якорь — поле stk_anchor у
+//  сообщения. Как вклейка попадает в одну и ту же точку промпта и
+//  когда она действует — в inserts-data.js.
+//
+//  Вклейки идут во все запросы, которые собирает сама Таверна: ход,
+//  свайп, продолжение, тихие запросы (Little Helper, Forge),
+//  impersonate, подсчёт токенов. Исключать их из части запросов
+//  нельзя: промпты разойдутся, и чат ниже оплатится заново.
+//  Memory Books шлёт свой запрос в обход Таверны, туда вклейки не
+//  попадают — и нити не утекают в воспоминания.
+//
+//  Модуль сам ничего не генерирует. Справки присылает коннектор
+//  Claude Bridge через очередь правок (window.storyToolkitNotes).
 // ============================================================
 
-import { getContext, eventSource, event_types, toolkitSettings, saveSettings } from "./st.js";
-import { addRailButton, addWandMenuItem, escHtml } from "./utils.js";
-import { isHelperGenerating } from "./helper.js";
-import { isQuietGeneration } from "./gen.js";
+import { getContext, eventSource, event_types, toolkitSettings, saveSettings, getPopupClass } from "./st.js";
+import { addRailButton, addWandMenuItem, escHtml, uid } from "./utils.js";
+import { estimateTokens, tokenLabel } from "./lore-data.js";
+import {
+    META_KEY, ANCHOR_FIELD, KINDS, ROLES, DEFAULT_HEADERS, DEFAULT_GUARD, STATE_WORDS,
+    normalizeInserts, anchorIndex, lastVisibleIndex, placeInserts, activeThreads, historyIndices, planHistory,
+    markHistory, swapMarks, depthOf, blockText, countsText,
+} from "./inserts-data.js";
 
 const TAG = "[STK Notes]";
-const META_KEY = "story_notes";
 const MENU_ITEM_ID = "stk_notes_menu_item";
 const INDICATOR_ID = "stk_notes_indicator";
 const OVERLAY_ID = "stk-notes-overlay";
+const INTERCEPTOR = "storyToolkitInserts";   // имя из manifest.json, generate_interceptor
+const COUNT_KEY = "stk_insert_";             // штатные вклейки только для подсчёта токенов
+const CACHE_WARNING = "Сбросит кэш от этого места и до конца чата.";
 
-const DEFAULT_HEADER = "Заметки игрока к мастеру — наблюдения за последними ходами, не правила. Что с ними делать, решаешь сам.";
+let ready = false;
+let assembling = false;          // собирается промпт настоящего запроса
+let blocks = new Map();          // id → текст для промпта, который собирается
+let countKeys = 0;               // сколько вклеек стоит сейчас для подсчёта токенов
+let carried = null;              // якорь ответа, который «Регенерировать» удалила
+let editingId = null;
 
 // ── Settings (global) ──
 
+// Имена ключей новые: настройки прежних заметок со сроком лежат рядом и не читаются.
 function S() {
     const t = toolkitSettings();
     if (!t.notes) t.notes = {};
     const s = t.notes;
-    if (!["system", "user", "assistant"].includes(s.role)) s.role = "system";
-    if (!["tail", "before_last_user"].includes(s.position)) s.position = "tail";
-    if (typeof s.header !== "string") s.header = DEFAULT_HEADER;
-    if (!(Number.isInteger(s.defaultTtl) && s.defaultTtl > 0)) s.defaultTtl = 10;
+    if (!ROLES.includes(s.insertRole)) s.insertRole = "system";
+    if (!s.insertHeaders || typeof s.insertHeaders !== "object") s.insertHeaders = {};
+    for (const kind of Object.keys(KINDS)) {
+        if (typeof s.insertHeaders[kind] !== "string") s.insertHeaders[kind] = DEFAULT_HEADERS[kind];
+    }
+    if (typeof s.threadsGuard !== "string") s.threadsGuard = DEFAULT_GUARD;
     return s;
 }
 
@@ -54,133 +78,187 @@ function meta() {
     try {
         const ctx = getContext();
         return ctx.chatMetadata || ctx.chat_metadata || null;
-    } catch (e) {
+    } catch {
         return null;
     }
 }
 
-function saveMeta() {
+function currentChatId() {
     const ctx = getContext();
-    if (typeof ctx.saveMetadataDebounced === "function") ctx.saveMetadataDebounced();
-    else if (typeof ctx.saveMetadata === "function") ctx.saveMetadata();
+    return ctx.getCurrentChatId?.() ?? ctx.chatId ?? null;
 }
 
-/** Заметки текущего чата (живой массив из chat_metadata) или пустой список. */
-function getNotes() {
-    const list = meta()?.[META_KEY];
-    return Array.isArray(list) ? list : [];
+function getInserts() {
+    return normalizeInserts(meta()?.[META_KEY]);
 }
 
-function setNotes(list) {
+function placed() {
+    return placeInserts(getInserts(), getContext().chat ?? []);
+}
+
+/** Вклейки и якорь на сообщении сохраняются вместе, одним сохранением чата. */
+async function store(list) {
     const m = meta();
-    if (!m) return false;
+    if (!m) throw new Error("откройте чат");
     if (list.length) m[META_KEY] = list;
     else delete m[META_KEY];
-    saveMeta();
-    updateIndicator();
-    return true;
+    await getContext().saveChat();
+    refresh();
 }
 
-function newId() {
-    return "n" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+/** Ждёт конца генерации: вклейка должна встать после нового ответа, а не под него. */
+function whenIdle() {
+    if (!document.body.dataset.generating) return Promise.resolve();
+    return new Promise((resolve) => {
+        const timer = setInterval(() => {
+            if (document.body.dataset.generating) return;
+            clearInterval(timer);
+            resolve();
+        }, 300);
+    });
 }
 
-function addNote(text, ttl) {
-    if (!meta()) {
-        toastr.error("Notes: chat_metadata недоступна — откройте чат");
-        return false;
+/** Новая вклейка — после последнего сообщения, которое видит модель. */
+async function addInsert({ id, kind, title = "", text, counts }) {
+    if (!ready) throw new Error("модуль Notes выключен в Story Toolkit");
+    if (!KINDS[kind]) throw new Error(`неизвестный вид вклейки «${kind}»`);
+    if (!String(text ?? "").trim()) throw new Error("пустой текст");
+    const chatId = currentChatId();
+    if (!chatId || !meta()) throw new Error("откройте чат");
+    await whenIdle();
+    if (currentChatId() !== chatId) throw new Error("чат сменился, пока шла генерация");
+    const chat = getContext().chat;
+    const at = lastVisibleIndex(chat);
+    if (at < 0) throw new Error("в чате нет сообщений, которые видит модель");
+    const anchor = (chat[at][ANCHOR_FIELD] ||= uid());
+    const insert = {
+        id: id || uid(), kind, title: String(title).trim(), text: String(text).trim(), anchor, createdAt: Date.now(),
+        ...(counts ? { counts } : {}),
+    };
+    await store([...getInserts(), insert]);
+    console.log(`${TAG} ${kind} встала после сообщения #${at}`);
+    return { insert, index: at };
+}
+
+async function updateInsert(id, patch) {
+    await store(getInserts().map((x) => (x.id === id ? { ...x, ...patch } : x)));
+}
+
+async function removeInsert(id) {
+    const list = getInserts();
+    const gone = list.find((x) => x.id === id);
+    if (!gone) return false;
+    const rest = list.filter((x) => x.id !== id);
+    if (!rest.some((x) => x.anchor === gone.anchor)) {
+        const mes = getContext().chat?.[anchorIndex(getContext().chat, gone.anchor)];
+        if (mes) delete mes[ANCHOR_FIELD];
     }
-    return setNotes([...getNotes(), { id: newId(), text, ttl, left: ttl, consumed: false, createdAt: Date.now() }]);
-}
-
-function removeNote(id) {
-    setNotes(getNotes().filter((n) => n.id !== id));
-}
-
-function shortText(text, max = 60) {
-    const t = String(text).replace(/\s+/g, " ").trim();
-    return t.length > max ? t.slice(0, max - 1).trimEnd() + "…" : t;
+    await store(rest);
+    return true;
 }
 
 // ── Injection ──
 
-/** Шапка и заметки с «— » — без номеров, счётчиков и любых цифр от модуля. */
-function buildBlock(notes) {
-    const header = S().header.trim();
-    const lines = notes.map((n) => "— " + String(n.text).trim());
-    return substitute((header ? header + "\n" : "") + lines.join("\n"));
+function textFor(insert) {
+    return substitute(blockText(insert, S().insertHeaders));
 }
 
+/** Таверна отдаёт историю до сборки промпта: здесь у сообщений-якорей ставятся метки. */
+function onHistory(history, _contextSize, _abort, type) {
+    clearCounting();
+    blocks = new Map();
+    const ctx = getContext();
+    if (ctx.mainApi !== "openai") return;   // метки снимаются только в промптах Chat Completion
+    const rows = placed();
+    if (!rows.some((r) => r.at)) return;
+    const plan = planHistory(rows, historyIndices(history, ctx.chat, type), type);
+    for (const { id } of plan) blocks.set(id, textFor(rows.find((r) => r.insert.id === id).insert));
+    assembling = true;
+    markHistory(history, plan);
+}
+
+/** Первым из всех: остальные расширения уже видят промпт с вклейками и без меток. */
 function onPromptReady(data) {
-    try {
-        if (!data || data.dryRun) return; // token counting, not a real generation
-        // Little Helper writes the player's turn: notes for the master would
-        // steer it wrongly and spend a turn of their life.
-        if (isHelperGenerating()) return;
-        // Тихие запросы (Forge, Director, саммари) — не ход истории: заметки туда не идут.
-        if (isQuietGeneration()) return;
-        const notes = getNotes();
-        if (!notes.length) return;
-        const chat = data.chat;
-        if (!Array.isArray(chat) || !chat.length) return;
+    if (!data || !Array.isArray(data.chat)) return;
+    if (data.dryRun) {
+        clearCounting();
+        return;
+    }
+    assembling = false;
+    const count = swapMarks(data.chat, S().insertRole, (id) => blocks.get(id) ?? null);
+    if (count) console.log(`${TAG} ✓ вклеек в промпте: ${count}`);
+}
 
-        const s = S();
-        let insertAt = -1;
-        if (s.position === "before_last_user") {
-            insertAt = chat.findLastIndex((m) => m?.role === "user");
-        }
-        if (insertAt < 0) {
-            // Как Guide: в хвост, а если последний элемент — префилл ассистента, перед ним.
-            insertAt = chat.length;
-            if (chat[chat.length - 1]?.role === "assistant" && chat.length > 1) insertAt = chat.length - 1;
-        }
-        chat.splice(insertAt, 0, { role: s.role, content: buildBlock(notes) });
-
-        // Срок спишется на следующем сообщении игрока (MESSAGE_SENT), а не сейчас:
-        // до него заметки переживают свайпы и регенерации этого ответа.
-        let changed = false;
-        for (const n of notes) {
-            if (!n.consumed) {
-                n.consumed = true;
-                changed = true;
-            }
-        }
-        if (changed) saveMeta();
-        console.log(`${TAG} ✓ Injected ${notes.length} note(s) as ${s.role} at ${insertAt}/${chat.length} (${s.position})`);
-    } catch (e) {
-        console.error(`${TAG} onPromptReady error:`, e);
+/**
+ * При подсчёте токенов Таверна историю расширениям не отдаёт. Этот промпт никуда не уходит,
+ * важен только объём, поэтому здесь хватает штатной вклейки «в чат на глубине».
+ */
+function onCounting(type, _options, dryRun) {
+    if (!dryRun || assembling) return;
+    clearCounting();
+    const ctx = getContext();
+    if (ctx.mainApi !== "openai") return;
+    const rows = placed();
+    const history = (ctx.chat ?? []).filter((m) => !m.is_system);
+    for (const p of planHistory(rows, historyIndices(history, ctx.chat ?? [], type), type)) {
+        const text = textFor(rows.find((r) => r.insert.id === p.id).insert);
+        ctx.setExtensionPrompt(COUNT_KEY + countKeys++, text, 1, depthOf(p, history.length), false, ROLES.indexOf(S().insertRole));
     }
 }
 
-// ── Lifecycle ──
+function clearCounting() {
+    const ctx = getContext();
+    while (countKeys > 0) ctx.setExtensionPrompt(COUNT_KEY + --countKeys, "", 1, 0, false, 0);
+}
 
-function onMessageSent() {
-    const notes = getNotes();
-    if (!notes.some((n) => n.consumed)) return;
-    // MESSAGE_SENT приходит ДО сборки промпта нового ответа: здесь списывается
-    // ход, прожитый заметками в прошлом ответе.
-    const done = [];
-    const keep = [];
-    for (const n of notes) {
-        if (n.consumed) {
-            n.consumed = false;
-            if (n.ttl > 0) n.left -= 1;
+/**
+ * Строка для Little Helper и Forge: они видят нити в истории и могли бы проговориться в
+ * вариантах. Идёт в их собственную инструкцию, в хвост запроса, — кэш не задевает.
+ */
+export function threadsGuard() {
+    return ready && activeThreads(placed()) ? substitute(S().threadsGuard).trim() : "";
+}
+
+// ── «Регенерировать»: якорь переходит на новый ответ ──
+//
+// Свайп оставляет сообщение на месте, а эта кнопка удаляет его и пишет новое.
+
+function onGenerationStarted(type, _options, dryRun) {
+    if (dryRun || type !== "regenerate") return;
+    const last = getContext().chat?.at(-1);
+    if (last && !last.is_user && last[ANCHOR_FIELD]) carried = last[ANCHOR_FIELD];
+}
+
+function handOver(mes) {
+    const chat = getContext().chat ?? [];
+    if (!carried || !mes) return;
+    if (anchorIndex(chat, carried) < 0) {
+        const own = mes[ANCHOR_FIELD];
+        if (own) {
+            // У сообщения уже есть свой якорь — вклейки переходят на него.
+            const m = meta();
+            if (m?.[META_KEY]) m[META_KEY] = getInserts().map((x) => (x.anchor === carried ? { ...x, anchor: own } : x));
+        } else {
+            mes[ANCHOR_FIELD] = carried;
         }
-        if (n.ttl > 0 && n.left <= 0) done.push(n);
-        else keep.push(n);
+        getContext().saveMetadataDebounced();
     }
-    setNotes(keep);
-    for (const n of done) toastr.info(`Notes: заметка отработала и снята: «${shortText(n.text)}»`);
-    refreshPopup();
+    carried = null;
+    refresh();
 }
 
-function onChatChanged() {
-    updateIndicator();
-    // Окно показывает заметки прежнего чата — закрыть.
-    document.getElementById(OVERLAY_ID)?.remove();
+function onReceived(id) {
+    const mes = getContext().chat?.[Number(id)];
+    if (carried && mes && !mes.is_user) handOver(mes);
+    else refresh();
 }
 
-// ── UI: wand menu item + N next to the chat input ──
+/** Новый ответ так и не появился, игрок пошёл дальше: место вклейки — перед его новым ходом. */
+function onMessageSent(id) {
+    if (carried) handOver(getContext().chat?.[Number(id) - 1]);
+}
+
+// ── UI: wand menu item + N on the rail ──
 
 function addInputIndicator() {
     $(`#${INDICATOR_ID}`).remove();
@@ -189,26 +267,29 @@ function addInputIndicator() {
     addRailButton($n);
 }
 
-function plural(n, one, few, many) {
-    const m10 = n % 10;
-    const m100 = n % 100;
-    if (m10 === 1 && m100 !== 11) return one;
-    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
-    return many;
+function updateIndicator() {
+    const rows = placed();
+    const threads = activeThreads(rows);
+    const refs = rows.filter((r) => r.insert.kind === "reference" && r.state === "active").length;
+    const title = [threads ? `нити действуют (после #${threads.index})` : "нитей нет", `справок: ${refs}`].join(", ");
+    $(`#${INDICATOR_ID}`).toggleClass("stk-notes-on", !!threads).attr("title", `Notes: ${title}`);
+    // На узком экране N спрятана (CSS) — о действующих нитях говорит точка на волшебной палочке.
+    $("#extensionsMenuButton").toggleClass("stk-notes-armed", !!threads);
+    const $item = $(`#${MENU_ITEM_ID}`);
+    $item.toggleClass("stk-notes-active", !!threads);
+    $item.find("span").text(threads ? "Notes ●" : "Notes");
 }
 
-function updateIndicator() {
-    const count = getNotes().length;
-    const on = count > 0;
-    $(`#${INDICATOR_ID}`)
-        .toggleClass("stk-notes-on", on)
-        .attr("title", on ? `Notes: ${count} ${plural(count, "заметка", "заметки", "заметок")}` : "Notes: заметок нет");
-    // На узком экране N спрятана (CSS) — об активных заметках говорит точка на волшебной палочке.
-    $("#extensionsMenuButton").toggleClass("stk-notes-armed", on);
-    const $item = $(`#${MENU_ITEM_ID}`);
-    if (!$item.length) return;
-    $item.toggleClass("stk-notes-active", on);
-    $item.find("span").text(on ? "Notes ●" : "Notes");
+/** Буква N и открытое окно — после любой перемены вклеек или сообщений. */
+function refresh() {
+    updateIndicator();
+    if (document.getElementById(OVERLAY_ID) && !editingId) renderList();
+}
+
+function onChatChanged() {
+    carried = null;
+    closePopup();
+    updateIndicator();
 }
 
 // ── UI: popup ──
@@ -217,141 +298,173 @@ function escAttr(s) {
     return escHtml(s).replace(/"/g, "&quot;");
 }
 
-function leftLabel(n) {
-    return n.ttl > 0 ? `осталось ${n.left} из ${n.ttl}` : "пока не сниму";
+function dateLabel(at) {
+    return at ? new Date(at).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
 }
 
-function listHtml() {
-    const notes = getNotes();
-    if (!notes.length) return `<div class="stk-notes-empty">Заметок нет.</div>`;
-    return notes.map((n) => `
-        <div class="stk-notes-item" data-id="${escAttr(n.id)}">
-            <div class="stk-notes-text">${escHtml(n.text)}</div>
-            <span class="stk-notes-left">${leftLabel(n)}</span>
-            <button class="menu_button stk-notes-del" title="Снять заметку">🗑️</button>
-        </div>`).join("");
+function itemHtml({ insert, state, index }) {
+    const kind = KINDS[insert.kind];
+    const threads = insert.kind === "threads";
+    const info = [
+        index >= 0 ? `после #${index}` : "без якоря",
+        tokenLabel(estimateTokens(blockText(insert, S().insertHeaders)), false),
+        dateLabel(insert.createdAt),
+        countsText(insert.counts),
+    ].filter(Boolean).join(" · ");
+    const body = insert.id === editingId ? `
+            <input class="text_pole stk-ins-title-input" value="${escAttr(insert.title)}" placeholder="Заголовок">
+            <textarea class="text_pole stk-ins-text-input" rows="8">${escHtml(insert.text)}</textarea>
+            <div class="stk-ins-warn">♻ ${CACHE_WARNING}</div>
+            <div class="stk-ins-actions">
+                <button class="menu_button" data-act="save">✓ Сохранить</button>
+                <button class="menu_button" data-act="cancel">Отмена</button>
+            </div>` : `
+            <div class="stk-ins-text${threads ? " spoiler-blur" : ""}" ${threads ? 'data-act="reveal" title="Нажмите, чтобы открыть текст"' : ""}>${escHtml(insert.text)}</div>
+            <div class="stk-ins-actions">
+                <button class="menu_button" data-act="edit" title="${CACHE_WARNING}">✎ Править</button>
+                <button class="menu_button" data-act="delete" title="${CACHE_WARNING}">🗑 Удалить</button>
+            </div>`;
+    return `
+        <div class="stk-ins-item stk-ins-${state}" data-id="${escAttr(insert.id)}">
+            <div class="stk-ins-head">${kind.icon} <b>${escHtml(insert.title || kind.name)}</b>${insert.title ? `<span>${kind.name}</span>` : ""}</div>
+            <div class="stk-ins-info">${escHtml(info)}</div>
+            <div class="stk-ins-state">${STATE_WORDS[state]}</div>
+            ${body}
+        </div>`;
 }
 
-/** Список в открытом окне — после списания срока или снятия. */
-function refreshPopup() {
-    const box = document.getElementById("stk-notes-list");
+function renderList() {
+    const box = document.getElementById("stk-ins-list");
     if (!box) return;
-    box.innerHTML = listHtml();
-    const clear = document.getElementById("stk-notes-clear");
-    if (clear) clear.disabled = !getNotes().length;
+    const rows = placed();
+    box.innerHTML = rows.length ? rows.map(itemHtml).join("") : `<div class="stk-notes-empty">В этом чате вклеек нет.</div>`;
+}
+
+function closePopup() {
+    editingId = null;
+    document.getElementById(OVERLAY_ID)?.remove();
+}
+
+async function confirmDelete(insert) {
+    const question = `Удалить «${insert.title || KINDS[insert.kind].name}»? ${CACHE_WARNING}`;
+    const P = getPopupClass();
+    if (!P) return window.confirm(question);
+    const popup = new P.Popup(escHtml(question), P.POPUP_TYPE.CONFIRM, "", { okButton: "Удалить", cancelButton: "Отмена" });
+    return (await popup.show()) === 1;
+}
+
+async function onListClick(e) {
+    const act = e.target.closest("[data-act]")?.dataset.act;
+    const item = e.target.closest(".stk-ins-item");
+    if (!act || !item) return;
+    const insert = getInserts().find((x) => x.id === item.dataset.id);
+    if (!insert) return renderList();
+    if (act === "reveal") {
+        e.target.closest(".spoiler-blur").classList.toggle("revealed");
+    } else if (act === "edit") {
+        editingId = insert.id;
+        renderList();
+    } else if (act === "cancel") {
+        editingId = null;
+        renderList();
+    } else if (act === "save") {
+        const text = item.querySelector(".stk-ins-text-input").value.trim();
+        const title = item.querySelector(".stk-ins-title-input").value.trim();
+        if (!text) return toastr.warning("Notes: текст пустой. Чтобы убрать вклейку, удалите её.");
+        editingId = null;
+        if (text === insert.text && title === insert.title) return renderList();
+        await updateInsert(insert.id, { text, title });
+    } else if (act === "delete" && await confirmDelete(insert)) {
+        if (editingId === insert.id) editingId = null;
+        await removeInsert(insert.id);
+    }
+}
+
+async function onAdd(modal, button) {
+    const kind = modal.querySelector("#stk-ins-kind").value;
+    const title = modal.querySelector("#stk-ins-new-title");
+    const text = modal.querySelector("#stk-ins-new-text");
+    if (!text.value.trim()) return toastr.warning("Notes: впишите текст");
+    if (document.body.dataset.generating) toastr.info("Notes: идёт генерация, вклейка встанет после ответа");
+    button.disabled = true;
+    try {
+        const { index } = await addInsert({ kind, title: title.value, text: text.value });
+        title.value = "";
+        text.value = "";
+        toastr.success(`Notes: ${KINDS[kind].name.toLowerCase()} — после сообщения #${index}`);
+    } catch (err) {
+        console.error(`${TAG} add failed:`, err);
+        toastr.error(`Notes: не добавлено — ${err.message}`);
+    } finally {
+        button.disabled = false;
+    }
 }
 
 function openNotesPopup() {
-    document.getElementById(OVERLAY_ID)?.remove();
+    closePopup();
     const s = S();
-
     const overlay = document.createElement("div");
     overlay.id = OVERLAY_ID;
     overlay.className = "stk-modal-overlay";
-
     const modal = document.createElement("div");
-    modal.className = "stk-modal";
+    modal.className = "stk-modal stk-ins-modal";
     modal.innerHTML = `
-        <h4>📝 Notes — заметки мастеру</h4>
-        <div class="stk-notes-list" id="stk-notes-list">${listHtml()}</div>
-        <textarea id="stk-notes-text" class="text_pole" rows="3"
-            placeholder="Наблюдение своими словами, без целевых цифр: „это много“ лучше, чем „не чаще двух раз“. В историю чата не попадает."></textarea>
-        <div class="stk-notes-ttl">
-            <label>Срок, сообщений
-                <input id="stk-notes-ttl" class="text_pole" type="number" min="1" step="1" inputmode="numeric" value="${s.defaultTtl}"></label>
-            <label class="stk-notes-forever"><input id="stk-notes-forever" type="checkbox"> пока не сниму</label>
+        <h4>📝 Notes — заметки для модели</h4>
+        <div id="stk-ins-list" class="stk-ins-list"></div>
+        <div class="stk-ins-new">
+            <div class="stk-ins-new-row">
+                <select id="stk-ins-kind" class="text_pole">
+                    <option value="reference">${KINDS.reference.icon} Справка</option>
+                    <option value="threads">${KINDS.threads.icon} Нити</option>
+                </select>
+                <input id="stk-ins-new-title" class="text_pole" placeholder="Заголовок">
+            </div>
+            <textarea id="stk-ins-new-text" class="text_pole" rows="4" placeholder="Текст встанет после последнего сообщения чата. На экране чата его не будет."></textarea>
         </div>
         <div class="stk-modal-actions">
-            <button id="stk-notes-add" class="menu_button">＋ Добавить</button>
-            <button id="stk-notes-clear" class="menu_button" ${getNotes().length ? "" : "disabled"}>🗑️ Снять все</button>
-            <button id="stk-notes-close" class="menu_button">✖</button>
+            <button id="stk-ins-add" class="menu_button">＋ Добавить</button>
+            <button id="stk-ins-close" class="menu_button">✖ Закрыть</button>
         </div>
         <details class="stk-notes-settings">
             <summary>⚙ Настройки</summary>
+            <div class="stk-ins-warn">♻ Роль и шапки общие для всех чатов и меняют уже стоящие вклейки: кэш каждого чата с ними сбросится от первой вклейки.</div>
             <div class="stk-notes-group">
-                <span>Роль блока</span>
-                ${["system", "user", "assistant"].map((r) => `
-                <label><input type="radio" name="stk-notes-role" value="${r}" ${s.role === r ? "checked" : ""}> ${r}</label>`).join("")}
+                <span>Роль вклеек</span>
+                ${ROLES.map((r) => `<label><input type="radio" name="stk-ins-role" value="${r}" ${s.insertRole === r ? "checked" : ""}> ${r}</label>`).join("")}
             </div>
-            <div class="stk-notes-group">
-                <span>Позиция</span>
-                <label><input type="radio" name="stk-notes-pos" value="tail" ${s.position === "tail" ? "checked" : ""}>
-                    <span>в конце промпта <small>(как Guide; перед префиллом, если он есть)</small></span></label>
-                <label><input type="radio" name="stk-notes-pos" value="before_last_user" ${s.position === "before_last_user" ? "checked" : ""}>
-                    <span>перед последним сообщением игрока</span></label>
-            </div>
-            <label class="stk-notes-field">Шапка блока
-                <textarea id="stk-notes-header" class="text_pole" rows="3">${escHtml(s.header)}</textarea></label>
-            <label class="stk-notes-field">Срок по умолчанию, сообщений
-                <input id="stk-notes-default" class="text_pole" type="number" min="1" step="1" inputmode="numeric" value="${s.defaultTtl}"></label>
+            <label class="stk-notes-field">Шапка нитей
+                <textarea class="text_pole" rows="2" data-header="threads">${escHtml(s.insertHeaders.threads)}</textarea></label>
+            <label class="stk-notes-field">Шапка справки
+                <textarea class="text_pole" rows="2" data-header="reference">${escHtml(s.insertHeaders.reference)}</textarea></label>
+            <label class="stk-notes-field">Строка для Little Helper и Forge, пока в чате есть нити (кэш не трогает)
+                <textarea class="text_pole" rows="3" id="stk-ins-guard">${escHtml(s.threadsGuard)}</textarea></label>
         </details>`;
-
     overlay.appendChild(modal);
     document.body.appendChild(overlay);
+    renderList();
 
-    const ttlInput = document.getElementById("stk-notes-ttl");
-    const forever = document.getElementById("stk-notes-forever");
-    forever.addEventListener("change", () => { ttlInput.disabled = forever.checked; });
-
-    document.getElementById("stk-notes-add").addEventListener("click", () => {
-        const ta = document.getElementById("stk-notes-text");
-        const text = ta.value.trim();
-        if (!text) {
-            toastr.warning("Notes: впишите наблюдение");
-            return;
-        }
-        let ttl = 0;
-        if (!forever.checked) {
-            ttl = Number(ttlInput.value);
-            if (!(Number.isInteger(ttl) && ttl > 0)) {
-                toastr.warning("Notes: срок — целое число сообщений, от 1");
-                return;
-            }
-        }
-        if (!addNote(text, ttl)) return;
-        ta.value = "";
-        refreshPopup();
-        toastr.success(ttl ? `Notes: заметка добавлена на ${ttl} ${plural(ttl, "сообщение", "сообщения", "сообщений")}` : "Notes: заметка добавлена, пока не снимете");
-    });
-
-    document.getElementById("stk-notes-list").addEventListener("click", (e) => {
-        const del = e.target.closest(".stk-notes-del");
-        if (!del) return;
-        removeNote(del.closest(".stk-notes-item").dataset.id);
-        refreshPopup();
-    });
-
-    document.getElementById("stk-notes-clear").addEventListener("click", () => {
-        setNotes([]);
-        refreshPopup();
-        toastr.info("Notes: все заметки сняты");
-    });
-
-    // Настройки сохраняются сразу и действуют со следующей генерации.
-    modal.querySelectorAll('input[name="stk-notes-role"], input[name="stk-notes-pos"]').forEach((r) => {
-        r.addEventListener("change", () => {
-            if (r.name === "stk-notes-role") S().role = r.value;
-            else S().position = r.value;
-            saveSettings();
+    modal.querySelector("#stk-ins-list").addEventListener("click", (e) => {
+        onListClick(e).catch((err) => {
+            console.error(TAG, err);
+            toastr.error(`Notes: ${err.message}`);
         });
     });
-    document.getElementById("stk-notes-header").addEventListener("input", (e) => {
-        S().header = e.target.value;
+    modal.querySelector("#stk-ins-add").addEventListener("click", (e) => onAdd(modal, e.currentTarget));
+    modal.querySelector("#stk-ins-close").addEventListener("click", closePopup);
+    modal.querySelectorAll('input[name="stk-ins-role"]').forEach((r) => r.addEventListener("change", () => {
+        S().insertRole = r.value;
+        saveSettings();
+    }));
+    modal.querySelectorAll("[data-header]").forEach((ta) => ta.addEventListener("change", () => {
+        S().insertHeaders[ta.dataset.header] = ta.value;
+        saveSettings();
+    }));
+    modal.querySelector("#stk-ins-guard").addEventListener("change", (e) => {
+        S().threadsGuard = e.target.value;
         saveSettings();
     });
-    document.getElementById("stk-notes-default").addEventListener("change", (e) => {
-        const v = Number(e.target.value);
-        if (Number.isInteger(v) && v > 0) {
-            S().defaultTtl = v;
-            saveSettings();
-        } else {
-            e.target.value = S().defaultTtl;
-        }
-    });
-
-    document.getElementById("stk-notes-close").addEventListener("click", () => overlay.remove());
     overlay.addEventListener("click", (e) => {
-        if (e.target === overlay) overlay.remove();
+        if (e.target === overlay) closePopup();
     });
 }
 
@@ -359,27 +472,26 @@ function openNotesPopup() {
 
 export function initNotes() {
     S();
+    ready = true;
+    globalThis[INTERCEPTOR] = onHistory;
+    // Для коннектора Claude Bridge: он кладёт сюда принятые справки и откатывает их.
+    window.storyToolkitNotes = { add: addInsert, remove: removeInsert, list: getInserts, whenIdle };
 
     addWandMenuItem(MENU_ITEM_ID, "fa-note-sticky", "Notes", openNotesPopup);
     addInputIndicator();
     updateIndicator();
 
-    if (eventSource && event_types) {
-        if (event_types.CHAT_COMPLETION_PROMPT_READY) {
-            eventSource.on(event_types.CHAT_COMPLETION_PROMPT_READY, (data) => onPromptReady(data));
-        } else {
-            console.error(`${TAG} CHAT_COMPLETION_PROMPT_READY not available!`);
-        }
-        if (event_types.MESSAGE_SENT) {
-            eventSource.on(event_types.MESSAGE_SENT, () => onMessageSent());
-        }
-        eventSource.on(event_types.CHAT_CHANGED, () => onChatChanged());
+    eventSource.makeFirst(event_types.CHAT_COMPLETION_PROMPT_READY, onPromptReady);
+    eventSource.on(event_types.GENERATION_AFTER_COMMANDS, onCounting);
+    eventSource.on(event_types.GENERATION_STARTED, onGenerationStarted);
+    eventSource.on(event_types.MESSAGE_RECEIVED, onReceived);
+    eventSource.on(event_types.MESSAGE_SENT, onMessageSent);
+    eventSource.on(event_types.MESSAGE_DELETED, refresh);
+    eventSource.on(event_types.CHAT_CHANGED, onChatChanged);
+    for (const name of ["GENERATION_ENDED", "GENERATION_STOPPED"]) {
+        eventSource.on(event_types[name], () => { assembling = false; });
     }
-    // Заметки, добавленные извне (Claude Bridge пишет их в метаданные чата): N и окно — сразу.
-    document.addEventListener("stk:refresh", () => {
-        updateIndicator();
-        refreshPopup();
-    });
+    document.addEventListener("stk:refresh", refresh);
 
     console.log(`${TAG} Notes module loaded`);
 }

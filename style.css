@@ -1658,7 +1658,7 @@
     font-weight: 600;
 }
 
-/* Notes: N on the rail — dim when empty, green while notes are active */
+/* Notes: N on the rail — green while threads are active */
 #stk_rail > #stk_notes_indicator { color: var(--SmartThemeEmColor); }
 #stk_rail > #stk_notes_indicator.stk-notes-on {
     color: #4caf50;
@@ -1667,34 +1667,38 @@
 }
 
 /* Notes: modal */
-.stk-notes-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin-bottom: 10px;
-}
-.stk-notes-item {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 8px;
+.stk-ins-modal { max-width: 620px; }
+.stk-ins-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.stk-ins-item {
+    padding: 8px 10px;
     border: 1px solid var(--SmartThemeBorderColor, #555);
+    border-left: 3px solid #4caf50;
     border-radius: 6px;
 }
-.stk-notes-text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.stk-notes-left { font-size: 0.8em; opacity: 0.65; white-space: nowrap; margin-top: 2px; }
-.stk-notes-item .menu_button { flex: 0 0 auto; margin: 0; }
-.stk-notes-empty { font-size: 0.85em; opacity: 0.6; margin: 4px 0; }
-.stk-notes-ttl {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 16px;
-    margin-top: 8px;
+.stk-ins-superseded { border-left-color: var(--SmartThemeQuoteColor, #888); }
+.stk-ins-hidden, .stk-ins-missing { border-left-color: var(--SmartThemeBorderColor, #555); }
+.stk-ins-hidden .stk-ins-text, .stk-ins-missing .stk-ins-text { opacity: 0.55; }
+.stk-ins-head { overflow-wrap: anywhere; }
+.stk-ins-head span { margin-left: 6px; font-size: 0.8em; opacity: 0.65; }
+.stk-ins-info, .stk-ins-state { font-size: 0.8em; opacity: 0.65; }
+.stk-ins-active .stk-ins-state, .stk-ins-moved .stk-ins-state { color: #4caf50; opacity: 1; }
+.stk-ins-text {
+    max-height: 40vh;
+    margin: 6px 0;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
-.stk-notes-ttl > label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-.stk-notes-ttl input[type="number"] { width: 80px; margin: 0; }
-.stk-notes-forever input { margin: 0; }
+.stk-ins-text.spoiler-blur { max-height: 9em; overflow: hidden; filter: blur(5px); user-select: none; cursor: pointer; }
+.stk-ins-text.spoiler-blur.revealed { max-height: 40vh; overflow-y: auto; filter: none; user-select: auto; }
+.stk-ins-item textarea, .stk-ins-item input { margin: 4px 0; }
+.stk-ins-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.stk-ins-actions .menu_button { margin: 0; white-space: nowrap; width: auto; }
+.stk-ins-warn { margin: 4px 0; font-size: 0.8em; color: #e2c46b; }
+.stk-ins-new-row { display: flex; gap: 6px; margin-bottom: 6px; }
+.stk-ins-new-row select { width: auto; flex: 0 0 auto; margin: 0; }
+.stk-ins-new-row input { flex: 1; min-width: 0; margin: 0; }
+.stk-notes-empty { font-size: 0.85em; opacity: 0.6; margin: 4px 0; }
 .stk-notes-settings { margin-top: 12px; }
 .stk-notes-settings > summary { cursor: pointer; opacity: 0.75; }
 .stk-notes-group {
@@ -1709,8 +1713,8 @@
 .stk-notes-field { display: flex; flex-direction: column; gap: 3px; margin: 8px 0; font-size: 0.85em; }
 .stk-notes-field input[type="number"] { width: 80px; margin: 0; }
 
-/* Notes на узком экране: как у Guide — N спрятана, об активных заметках говорит
-   точка на волшебной палочке (та же, что у Guide), открываются заметки из её меню. */
+/* Notes на узком экране: как у Guide — N спрятана, о действующих нитях говорит
+   точка на волшебной палочке (та же, что у Guide), окно открывается из её меню. */
 @media (max-width: 1000px) {
     #extensionsMenuButton.stk-notes-armed { position: relative; }
     #extensionsMenuButton.stk-notes-armed::after {

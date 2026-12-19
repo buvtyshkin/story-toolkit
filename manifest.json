@@ -5,6 +5,7 @@
     "optional": [],
     "js": "index.js",
     "css": "style.css",
+    "generate_interceptor": "storyToolkitInserts",
     "author": "buvtyshkin",
     "version": "1.0.0",
     "homePage": "https://github.com/buvtyshkin/story-toolkit",

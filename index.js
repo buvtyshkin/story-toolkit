@@ -5,7 +5,7 @@
 //    🎬 Director — пошаговый сюжетный план (ex Plot Director)
 //    🔥 Forge    — генерация вариантов вне чата (ex Story Forge)
 //    📚 Archive  — глобальное хранилище фрагментов (ex Story Archive)
-//    📝 Notes    — заметки мастеру со сроком жизни в ходах
+//    📝 Notes    — вклейки в историю чата: нити и справки
 //    🧭 Guide    — направляемый ответ с жизненным циклом (новый)
 //    📋 Review   — свайп с рецензией на отклонённый ответ
 //    🪄 Little Helper — варианты хода за {{user}} (перевоплощение)
@@ -139,7 +139,7 @@ const MODULE_LABELS = {
     director: "🎬 Director — сюжетный план",
     forge: "🔥 Forge — генерация вариантов",
     archive: "📚 Archive — хранилище фрагментов",
-    notes: "📝 Notes — заметки мастеру со сроком",
+    notes: "📝 Notes — заметки для модели: нити и справки",
     guide: "🧭 Guide — направляемый ответ",
     review: "📋 Рецензия — свайп с рецензией",
     helper: "🪄 Little Helper — варианты хода за вас",
@@ -194,14 +194,13 @@ jQuery(async () => {
     const t = loadToolkitSettings();
     migrateLegacy();
     createMasterPanel();
-    // Guide, Notes and Review read the type of the generation being assembled.
+    // Guide and Review read the type of the generation being assembled.
     initGenerationTracker();
 
     const modules = [
         ["director", initDirector],
         ["forge", initForge],
         ["archive", initArchive],
-        // Before Guide: both insert at the tail, so the later one ends up lower.
         ["notes", initNotes],
         ["guide", initGuide],
         // After Guide: the review sits lowest in the tail, right above the reply.

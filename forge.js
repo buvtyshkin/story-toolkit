@@ -4,6 +4,7 @@
 
 import { getContext, toolkitSettings, saveSettings } from "./st.js";
 import { uid as sharedUid, escHtml as sharedEsc, copyToClipboard } from "./utils.js";
+import { threadsGuard } from "./notes.js";
 
 const EXT = "story-toolkit/forge";
 
@@ -90,7 +91,9 @@ async function generate(promptText) {
         // not as system message (mode 0, default).
         // This preserves the same quality/style as sending via chat.
         const QUIET_PROMPT_USER = 1;
-        const response = await ctx.generateQuietPrompt(promptText, QUIET_PROMPT_USER);
+        // Нити видны в истории: пусть не проговорится в вариантах.
+        const fullPrompt = [promptText, threadsGuard()].filter(Boolean).join("\n\n");
+        const response = await ctx.generateQuietPrompt(fullPrompt, QUIET_PROMPT_USER);
         return response;
     } catch (err) {
         console.error(`[${EXT}] Generation error:`, err);
